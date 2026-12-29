@@ -6,7 +6,9 @@ const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'weekly-report.js'), 'utf8');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const appContext = vm.createContext({console, Intl, URL});
+['project-dashboard.js', 'app.js'].forEach(file => vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), appContext));
+const appData = appContext.GamePMApp.pure;
 
 function load(extra = {}) {
   const context = vm.createContext({console: {error() {}}, ...extra});
@@ -108,10 +110,7 @@ test('work entries include the linked project name without duplicating the paren
 });
 
 test('legacy nested reports retain content and project links without category labels or statistics', () => {
-  const migration = html.slice(html.indexOf('function migrateDailyDocs('), html.indexOf('function _isMigId('));
-  const context = vm.createContext({});
-  vm.runInContext(migration, context);
-  const reports = context.migrateDailyDocs([{id: 'old', date: '2026-11-04', member: 'a', entries: [
+  const reports = appData.flattenReports([{id: 'old', date: '2026-11-04', member: 'a', entries: [
     {note: '舊資料文件', cat: 'doc', done: false, branchId: 'stage4'}, {note: '舊資料請假', cat: 'leave', done: false}
   ]}]);
   const projects = [{id: 'laser', name: '雷射槍', branches: [{id: 'stage4', name: '雷射槍(第四階段_上架前)'}]}];
@@ -178,32 +177,23 @@ test('signed-out, failed reads and changed sessions never download a partial rep
   assert.equal(view.downloads.length, 0);
 });
 
-test('HTML adapter loads members, reports and project names from the server and rejects incomplete reads', async () => {
+test('weekly loader reads members, reports and project names from the server and rejects incomplete reads', async () => {
   const calls = [];
-  let app;
   let failCollection = '';
   const docs = {
     members: [{id: 'm', data: () => ({name: '測試成員'})}],
     dailyReports: [{id: 'legacy', data: () => ({member: 'm', date: '2026-11-04', entries: [{note: '內容', cat: 'doc', branchId: 'stage4'}]})}],
     trunks: [{id: 'laser', data: () => ({name: '雷射槍', branches: [{id: 'stage4', name: '雷射槍(第四階段_上架前)'}]})}]
   };
-  const context = vm.createContext({
-    window: {GamePMWeeklyReport: {connect: value => { app = value; }}},
-    currentUser: {uid: 'user'}, downloadBlob() {}, toast() {},
-    db: {collection(name) {
-      const query = {
-        where(...args) { calls.push([name, ...args]); return query; },
-        async get(options) { calls.push([name, options.source]); if (name === failCollection) throw new Error('projects unavailable'); return {docs: docs[name]}; }
-      };
-      return query;
-    }}
-  });
-  vm.runInContext(html.slice(html.indexOf('function migrateDailyDocs('), html.indexOf('function _isMigId(')), context);
-  const adapter = html.match(/<script>\s*(if\(window\.GamePMWeeklyReport\)[\s\S]*?)<\/script>/);
-  assert.ok(adapter, 'Weekly report adapter has its own script block');
-  vm.runInContext(adapter[1], context);
-  const data = await app.loadReports('2026-11-04', '2026-11-17');
-  assert.deepEqual(calls, [
+  const db = {collection(name) {
+    const query = {
+      where(...args) { calls.push([name, ...args]); return query; },
+      async get(options) { calls.push([name, options.source]); if (name === failCollection) throw new Error('projects unavailable'); return {docs: docs[name]}; }
+    };
+    return query;
+  }};
+  const data = await appData.loadWeekly(db, '2026-11-04', '2026-11-17');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
     ['members', 'server'], ['dailyReports', 'date', '>=', '2026-11-04'],
     ['dailyReports', 'date', '<=', '2026-11-17'], ['dailyReports', 'server'], ['trunks', 'server']
   ]);
@@ -214,5 +204,5 @@ test('HTML adapter loads members, reports and project names from the server and 
   assert.equal(data.projects[0].id, 'laser');
   assert.equal(data.projects[0].branches[0].name, '雷射槍(第四階段_上架前)');
   failCollection = 'trunks';
-  await assert.rejects(app.loadReports('2026-11-04', '2026-11-17'), /projects unavailable/);
+  await assert.rejects(appData.loadWeekly(db, '2026-11-04', '2026-11-17'), /projects unavailable/);
 });
