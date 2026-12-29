@@ -5,8 +5,7 @@
   --radius:0.5rem;
 }
 /* 整體比例由這裡控制：其他尺寸都以 rem 計算，調整百分比即可。 */
-html{font-size:115%}
-@media(min-width:1700px){html{font-size:125%}}
+html{font-size:100%}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:400 0.9375rem/1.6 'Noto Sans TC','Microsoft JhengHei',sans-serif}
@@ -421,7 +420,6 @@ input[type=color]{width:2.125rem;height:2.125rem;padding:2px;border:1px solid va
   .report-form .btn{justify-self:start}
 }
 @media screen and (max-width:760px){
-  html{font-size:107%}
   .edit-grid,.date-field{grid-template-columns:repeat(2,minmax(0,1fr))}
   .edit-grid>label,.date-field label:first-child{grid-column:1/-1}
   .topbar{flex-wrap:wrap;gap:0 0.5rem;height:auto;padding:0.25rem 0.75rem 0}
