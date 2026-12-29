@@ -284,6 +284,11 @@
     const first = Math.max(0, daysBetween(range.start, item.start)), last = Math.min(range.days - 1, daysBetween(range.start, item.due));
     return last < 0 || first > range.days - 1 ? null : {left: first / range.days * 100, width: (last - first + 1) / range.days * 100};
   }
+  /** 事項的完整文字：名稱一行，細項全部列在下面。 */
+  function fullTitle(item) {
+    const name = String(item.name || '').trim(), detail = String(item.detail || '').trim();
+    return '<b>' + esc(name || detail || '未命名事項') + '</b>' + (name && detail && detail !== name ? '<span>' + esc(detail) + '</span>' : '');
+  }
   function renderGantt() {
     const list = plans.visible(), today = plans.today(), range = ganttRange(today, state.offset), only = list.some(entry => entry.doc.id === $('ganttDoc').value) ? $('ganttDoc').value : '';
     app.setHtml($('ganttDoc'), '<option value="">全部企劃書</option>' + list.map(({doc}) => '<option value="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</option>').join(''));
@@ -300,7 +305,7 @@
       const draw = ({item, bar}) => {
         const period = shortDate(item.start) + (item.start === item.due ? '' : ' – ' + shortDate(item.due)), label = rowTitle(item) + '，' + period + '，' + (item.status || '未填') + (dueText(item) ? '，' + dueText(item) : '');
         const outside = bar.left + bar.width > 72 ? 'right:' + (100 - bar.left) + '%' : 'left:' + (bar.left + bar.width) + '%';
-        return '<div class="g-row" style="--h:' + hueOf(summary, item.process) + '"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '" title="' + esc(rowTitle(item)) + '">' + esc(rowTitle(item)) + '</button>' : '<span class="g-name" title="' + esc(rowTitle(item)) + '">' + esc(rowTitle(item)) + '</span>') +
+        return '<div class="g-row" style="--h:' + hueOf(summary, item.process) + '"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') +
           '</div><div class="g-track">' + grid + '<span class="g-bar" role="img"' + (can ? ' data-jump="' + esc(rowKey(doc, item)) + '"' : '') + ' aria-label="' + esc(label) + '" title="' + esc(label) + '" data-state="' + item.state +
           '"' + (item.flag === 'overdue' ? ' data-late' : '') + ' style="left:' + bar.left + '%;width:' + bar.width + '%"></span><span class="g-text" style="' + outside + '" aria-hidden="true">' + period + (item.flag === 'overdue' ? ' · ' + dueText(item) : '') + '</span></div></div>';
       };
@@ -309,7 +314,7 @@
         return group.length ? '<div class="g-row g-process" style="--h:' + hueOf(summary, process) + '"><div class="g-label"><b>' + esc(process || '未分類') + '</b></div><div class="g-track">' + grid + '</div></div>' + group.map(draw).join('') : '';
       }).join('');
       return '<section class="g-group"><header><button type="button" class="link" data-open-plan="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</button><small>' + summary.done + '/' + summary.total + ' 完成</small></header>' + (rows || '<p class="g-none">這段期間沒有排定日期的事項</p>') +
-        (undated.length ? '<details><summary>' + undated.length + ' 項沒有明確日期</summary><ul>' + undated.map(item => '<li>' + (can ? '<button type="button" class="link" data-jump="' + esc(rowKey(doc, item)) + '">' + esc(rowTitle(item)) + '</button>' : esc(rowTitle(item))) + '<small>' + esc(item.date || '未填日期') + ' · ' + esc(item.status || '未填') + '</small></li>').join('') + '</ul></details>' : '') + '</section>';
+        (undated.length ? '<details><summary>' + undated.length + ' 項沒有明確日期</summary><ul>' + undated.map(item => '<li>' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') + '<small>' + esc(item.date || '未填日期') + ' · ' + esc(item.status || '未填') + '</small></li>').join('') + '</ul></details>' : '') + '</section>';
     }).join('');
     app.setHtml($('ganttChart'), '<div class="legend"><span data-state="done">已完成</span><span data-state="active">進行中</span><span data-state="todo">待處理</span><span data-state="hold">擱置</span><span class="is-late">逾期</span><small>顏色代表流程，點事項可到時程規劃修改</small></div><div class="gantt"><div class="g-row g-head"><div class="g-label">事項</div><div class="g-track">' +
       range.months.map(iso => '<b style="left:' + position(iso) + '%">' + Number(iso.slice(5, 7)) + ' 月</b>').join('') + weeks.map(iso => '<span style="left:' + position(iso) + '%">' + shortDate(iso) + '</span>').join('') + '</div></div>' + body + '</div>');
