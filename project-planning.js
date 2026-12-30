@@ -29,6 +29,8 @@
   /* ---------- 修改規劃表 ---------- */
 
   const LABELS = {process: '流程', name: '名稱', detail: '細項', date: '完成日期', approval: '確認狀態', status: '狀態', note: '備註'};
+  // 企劃書裡保留、網站不列出的欄位；寫回時仍用整列內容確認是哪一列。
+  const HIDDEN_COLUMNS = ['關聯部門'], isHidden = column => HIDDEN_COLUMNS.includes(column.title);
   const rowKey = (doc, item) => doc.id + '|' + item.index;
   const tidy = value => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
   const clean = value => String(value || '').replace(/\r\n?/g, '\n').trim();
@@ -44,7 +46,7 @@
     const known = ['name', 'detail', 'date', 'status', 'approval', 'note'];
     const all = (plans.editable(doc) ? doc.columns : known.map(key => ({key: key}))).map((column, index) => ({key: column.key, options: column.options, label: labelOf(column, index), title: column.title}));
     const take = keys => keys.map(key => all.find(column => column.key === key)).filter(Boolean);
-    const extra = all.filter(column => /^col\d/.test(column.key) && (column.title || doc.rows.some(row => row[column.key])));
+    const extra = all.filter(column => /^col\d/.test(column.key) && !isHidden(column) && (column.title || doc.rows.some(row => row[column.key])));
     return [['工作內容', take(['name', 'detail']).concat(extra)], ['進度', take(['date', 'status', 'approval'])], ['補充', take(['note'])]]
       .filter(group => group[1].length).map((group, index) => ({title: group[0], columns: group[1].map((column, i) => Object.assign({first: index > 0 && i === 0}, column))}));
   }
@@ -194,10 +196,10 @@
     const items = summary.items, statuses = (columnOf(doc, 'status') || {}).options || [];
     const start = {process: process === undefined ? (items.length ? items[items.length - 1].process : '') : process, status: statuses.includes('待處理') ? '待處理' : ''};
     app.dialog({wide: true, title: '新增事項', submit: '新增',
-      body: '<p class="hint">會直接寫進「' + esc(doc.name) + '」的規劃表，約需幾秒。</p><div class="edit-grid">' + doc.columns.map((column, index) => fieldHtml(summary, column, index, start[column.key] || '')).join('') + '</div>',
+      body: '<p class="hint">會直接寫進「' + esc(doc.name) + '」的規劃表，約需幾秒。</p><div class="edit-grid">' + doc.columns.map((column, index) => isHidden(column) ? '' : fieldHtml(summary, column, index, start[column.key] || '')).join('') + '</div>',
       ready: form => { bindDates(form); form.elements.f_name.focus(); },
       run: async form => {
-        const values = Object.fromEntries(doc.columns.map(({key}) => [key, clean(form.elements['f_' + key].value)]));
+        const values = Object.fromEntries(doc.columns.filter(column => !isHidden(column)).map(({key}) => [key, clean(form.elements['f_' + key].value)]));
         if (!values.name && !values.detail) throw new Error('名稱和細項至少要填一個');
         await enqueue(() => plans.edit({action: 'insert', documentId: doc.id, values: values}));
         state.segment = 'open';
