@@ -52,15 +52,21 @@
       branch: entry.branchId || '', scheduleRootId: entry.scheduleRootId || ''
     })) : [raw]);
   }
+  /** 自動建立的成員代號是 g_ 加 Google UID。成員清單沒有這個代號、但同一個 Google 帳號已屬於某位成員時，回報算在那位成員名下。 */
+  function claimReports(reports, members) {
+    const ids = new Set(members.map(member => member.id)), owners = new Map(members.filter(member => member.googleUid).map(member => ['g_' + member.googleUid, member.id]));
+    return reports.map(report => !ids.has(report.member) && owners.has(report.member) ? Object.assign({}, report, {member: owners.get(report.member)}) : report);
+  }
   async function loadWeekly(database, start, end) {
     const [members, reports, projects] = await Promise.all([
       database.collection('members').get({source: 'server'}),
       database.collection('dailyReports').where('date', '>=', start).where('date', '<=', end).get({source: 'server'}),
       database.collection('trunks').get({source: 'server'})
     ]);
+    const people = members.docs.map(doc => { const data = doc.data(); return {id: data.id || doc.id, name: data.name || '未命名成員', active: data.active !== false, googleUid: data.googleUid || ''}; });
     return {
-      members: members.docs.map(doc => { const data = doc.data(); return {id: data.id || doc.id, name: data.name || '未命名成員', active: data.active !== false}; }),
-      reports: flattenReports(reports.docs.map(doc => Object.assign({}, doc.data(), {id: doc.id}))),
+      members: people,
+      reports: claimReports(flattenReports(reports.docs.map(doc => Object.assign({}, doc.data(), {id: doc.id}))), people),
       projects: projects.docs.map(doc => { const data = doc.data(); return {id: data.id || doc.id, name: data.name || '',
         branches: list(data.branches).map(branch => ({id: branch.id, name: branch.name || ''}))}; })
     };
@@ -123,7 +129,7 @@
     return next;
   }
 
-  const pure = {normalizeTrunk, orderIds, moveNode, renameWith, stable, changedFields, flattenReports, loadWeekly};
+  const pure = {normalizeTrunk, orderIds, moveNode, renameWith, stable, changedFields, flattenReports, claimReports, loadWeekly};
   global.GamePMApp = {pure: pure};
   if (!global.document) return;
 
@@ -135,6 +141,8 @@
   let db = null, auth = null;
 
   const memberOf = id => state.members.find(member => member.id === id);
+  // 找不到成員時，系統產生的長代號不直接顯示；早期的短代號看得出是誰，照常顯示。
+  const nameOf = id => (memberOf(id) || {name: /^g_/.test(id || '') ? '未識別成員' : id}).name;
   const uid = prefix => prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
   const hex = (value, fallback) => /^#[0-9a-f]{3,8}$/i.test(String(value || '')) ? value : fallback;
   function initials(name) {
@@ -142,7 +150,7 @@
     return words.length > 1 && /^[a-z]/i.test(words[0]) ? (words[0].length <= 2 ? words[0] : words[0][0] + words[1][0]).toUpperCase() : Array.from(words[0]).slice(0, 2).join('');
   }
   function avatar(id) {
-    const member = memberOf(id) || {name: id || '?', color: '#6b7684'};
+    const member = memberOf(id) || {name: nameOf(id) || '?', color: '#6b7684'};
     const photo = /^https:\/\//.test(member.photoURL || '') ? '<img src="' + esc(member.photoURL) + '" alt="" referrerpolicy="no-referrer" onerror="this.remove()">' : '';
     return '<span class="avatar" style="--c:' + hex(member.color, '#6b7684') + '" title="' + esc(member.name) + '">' + esc(initials(member.name)) + photo + '</span>';
   }
@@ -445,7 +453,7 @@
     const end = addDays(start, 6);
     if (start >= windowStart()) {
       if (state.week) { state.week.stop(); state.week = null; }
-      return {ready: state.reportsReady, list: state.reports.filter(report => report.date >= start && report.date <= end)};
+      return {ready: state.reportsReady, list: claimReports(state.reports.filter(report => report.date >= start && report.date <= end), state.members)};
     }
     if (!state.week || state.week.start !== start) {
       if (state.week) state.week.stop();
@@ -456,7 +464,7 @@
         render();
       }, dataError);
     }
-    return {ready: state.week.ready, list: flattenReports(state.week.docs, state.settings.categories)};
+    return {ready: state.week.ready, list: claimReports(flattenReports(state.week.docs, state.settings.categories), state.members)};
   }
 
   /* ---------- 設定 ---------- */
@@ -638,7 +646,7 @@
     auth = global.firebase.auth();
     const shared = {
       db: db, uid: uid, toast: toast, menu: menu, dialog: dialog, ask: ask, download: download, setHtml: setHtml, render: render, show: show, avatar: avatar,
-      getAuthUser: () => state.user, getCurrentMemberId: () => state.memberId, getMembers: () => state.members, memberName: id => (memberOf(id) || {name: id || '未指派'}).name,
+      getAuthUser: () => state.user, getCurrentMemberId: () => state.memberId, getMembers: () => state.members, memberName: id => nameOf(id) || '未指派',
       getTrunks: () => state.trunks, isLoaded: () => state.trunksLoaded, getReports: () => state.reports, reportsReady: () => state.reportsReady,
       statuses: () => state.settings.projectStatuses, priorities: () => state.settings.priorities, categories: () => state.settings.categories, statusColor: statusColor, categoryColor: categoryColor,
       priority: id => state.settings.priorities.find(item => item.id === (id === 'highest' ? 'urgent' : id)) || state.settings.priorities.find(item => item.id === 'normal') || state.settings.priorities[0],

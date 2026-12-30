@@ -6,7 +6,7 @@
   const $ = id => global.document.getElementById(id);
   const saved = (key, fallback) => { try { const value = global.localStorage.getItem(key); return value === null ? fallback : value; } catch (_) { return fallback; } };
   const save = (key, value) => { try { global.localStorage.setItem(key, value); } catch (_) {} };
-  const state = {docId: saved('planDoc', ''), segment: 'open', query: '', sideClosed: saved('planSide', '') === 'closed', offset: 0, ops: [], editor: null, deferred: false};
+  const state = {docId: saved('planDoc', ''), segment: 'open', query: '', sideClosed: saved('planSide', '') === 'closed', ops: [], editor: null, deferred: false};
   // 流程的代表色；紅色保留給逾期。
   const HUES = ['#2f6fc4', '#d9730d', '#2e8b57', '#8250c4', '#0b8793', '#c2417c', '#a07b00', '#8d5a3a'];
   function hueOf(summary, process) { return HUES[[...new Set(summary.items.map(item => item.process))].indexOf(process) % HUES.length]; }
@@ -276,50 +276,184 @@
 
   /* ---------- 甘特圖 ---------- */
 
-  function ganttRange(today, offset) {
-    const [year, month] = today.split('-').map(Number), first = shift => new Date(Date.UTC(year, month - 1 + shift, 1)).toISOString().slice(0, 10);
-    const start = first(offset - 1), end = addDays(first(offset + 2), -1);
-    return {start: start, end: end, days: daysBetween(start, end) + 1, months: [offset - 1, offset, offset + 1].map(first)};
+  /* 時間軸以天計算：at 是畫面左緣的日期（1970 年起的天數），day 是一天的寬度（px）。縮放只改 day，各事項的位置由 styles.css 換算。 */
+  const gantt = {at: null, top: 0, zoom: Number(saved('ganttZoom', 1)) || 1, least: 0.25, day: 0, view: 0, pin: 0, origin: 0, box: null, rows: [], drag: null, dragged: false, print: false};
+  const MAX_ZOOM = 4, MIN_DAY = 2.5, REACH_MONTHS = 36;
+  const dayNumber = iso => daysBetween('1970-01-01', iso), dayIso = number => addDays('1970-01-01', number), monthText = iso => iso.slice(0, 7).replace('-', '/');
+  function monthStart(iso, shift) { const [year, month] = iso.split('-').map(Number); return new Date(Date.UTC(year, month - 1 + shift, 1)).toISOString().slice(0, 10); }
+  /** 時間軸範圍：至少從前 6 個月到後 12 個月，事項更早或更晚就延長，最多前後三年，避免打錯年份把整張圖撐開。 */
+  function ganttRange(today, items) {
+    const low = monthStart(today, -REACH_MONTHS), high = addDays(monthStart(today, REACH_MONTHS + 1), -1), dated = items.filter(item => item.start && item.due >= low && item.start <= high);
+    const first = dated.reduce((value, item) => item.start < value ? item.start : value, monthStart(today, -6)), last = dated.reduce((value, item) => item.due > value ? item.due : value, monthStart(today, 10));
+    const start = monthStart(first < low ? low : first, 0), end = addDays(monthStart(last > high ? high : last, 3), -1);
+    return {start: start, end: end, days: daysBetween(start, end) + 1};
   }
   function ganttItem(item, range) {
     if (!item.start) return null;
     const first = Math.max(0, daysBetween(range.start, item.start)), last = Math.min(range.days - 1, daysBetween(range.start, item.due));
-    return last < 0 || first > range.days - 1 ? null : {left: first / range.days * 100, width: (last - first + 1) / range.days * 100};
+    return last < 0 || first > range.days - 1 ? null : {from: first, days: last - first + 1};
+  }
+  /** 日期文字放哪裡：橫條在畫面外就停在該側邊緣，右邊放不下就放左邊，橫條比畫面長就疊在橫條上。 */
+  function ganttSide(start, end, left, right, width) {
+    if (end <= left) return 'left';
+    if (start >= right) return 'right';
+    if (end + width <= right) return '';
+    if (start - width >= left) return 'before';
+    return end > right && right - Math.max(start, left) > width ? 'over' : '';
   }
   /** 事項的完整文字：名稱一行，細項全部列在下面。 */
   function fullTitle(item) {
     const name = String(item.name || '').trim(), detail = String(item.detail || '').trim();
     return '<b>' + esc(name || detail || '未命名事項') + '</b>' + (name && detail && detail !== name ? '<span>' + esc(detail) + '</span>' : '');
   }
+  function visibleSpan() {
+    const start = dayIso(Math.floor(gantt.at + 0.5)), end = dayIso(Math.ceil(gantt.at + gantt.view / gantt.day - 0.5) - 1);
+    return {start: start, end: end, days: daysBetween(start, end) + 1};
+  }
   function renderGantt() {
-    const list = plans.visible(), today = plans.today(), range = ganttRange(today, state.offset), only = list.some(entry => entry.doc.id === $('ganttDoc').value) ? $('ganttDoc').value : '';
+    const list = plans.visible(), today = plans.today(), only = list.some(entry => entry.doc.id === $('ganttDoc').value) ? $('ganttDoc').value : '';
     app.setHtml($('ganttDoc'), '<option value="">全部企劃書</option>' + list.map(({doc}) => '<option value="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</option>').join(''));
     $('ganttDoc').value = only;
-    $('ganttRange').textContent = range.start.slice(0, 7).replace('-', '/') + ' – ' + range.end.slice(0, 7).replace('-', '/');
-    if (!list.length) { app.setHtml($('ganttChart'), emptyHtml()); return; }
-    const position = iso => daysBetween(range.start, iso) / range.days * 100;
-    const weeks = [];
-    for (let day = (8 - new Date(range.start + 'T00:00:00Z').getUTCDay()) % 7; day < range.days; day += 7) weeks.push(addDays(range.start, day));
-    const grid = range.months.slice(1).map(iso => '<i class="g-month" style="left:' + position(iso) + '%"></i>').join('') + (today >= range.start && today <= range.end ? '<i class="g-today" style="left:' + (position(today) + 50 / range.days) + '%"></i>' : '');
+    if (!list.length) { gantt.box = null; $('ganttRange').textContent = monthText(monthStart(today, -1)) + ' – ' + monthText(monthStart(today, 1)); app.setHtml($('ganttChart'), emptyHtml()); return; }
+    // 列印時只畫目前看到的期間，其他時候畫整條時間軸。
+    const range = gantt.print ? visibleSpan() : ganttRange(today, list.flatMap(entry => entry.summary.items)), months = [];
+    for (let iso = range.start; iso <= range.end; iso = monthStart(iso, 1)) { const from = daysBetween(range.start, iso); months.push({iso: iso, from: from, days: Math.min(range.days, daysBetween(range.start, monthStart(iso, 1))) - from}); }
+    const grid = '<div class="g-grid">' + months.slice(1).map(month => '<i class="g-month" style="--f:' + month.from + '"></i>').join('') + (today >= range.start && today <= range.end ? '<i class="g-today" style="--f:' + (daysBetween(range.start, today) + 0.5) + '"></i>' : '') + '</div>';
     const body = list.filter(entry => !only || entry.doc.id === only).map(({doc, summary}) => {
-      const items = summary.items.filter(item => item.state !== 'skip' && ($('ganttDone').checked || item.state !== 'done')), undated = items.filter(item => !item.start);
-      const shown = items.map(item => ({item: item, bar: ganttItem(item, range)})).filter(entry => entry.bar).sort((a, b) => a.item.start.localeCompare(b.item.start)), can = plans.editable(doc);
+      const items = summary.items.filter(item => item.state !== 'skip' && ($('ganttDone').checked || item.state !== 'done')), can = plans.editable(doc);
+      const shown = items.map(item => ({item: item, bar: ganttItem(item, range)})).filter(entry => entry.bar).sort((a, b) => a.item.start.localeCompare(b.item.start));
+      const far = gantt.print ? [] : items.filter(item => item.start && !ganttItem(item, range)), unplaced = items.filter(item => !item.start || far.includes(item));
       const draw = ({item, bar}) => {
         const period = shortDate(item.start) + (item.start === item.due ? '' : ' – ' + shortDate(item.due)), label = rowTitle(item) + '，' + period + '，' + (item.status || '未填') + (dueText(item) ? '，' + dueText(item) : '');
-        const outside = bar.left + bar.width > 72 ? 'right:' + (100 - bar.left) + '%' : 'left:' + (bar.left + bar.width) + '%';
-        return '<div class="g-row"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') +
-          '</div><div class="g-track">' + grid + '<span class="g-bar" role="img"' + (can ? ' data-jump="' + esc(rowKey(doc, item)) + '"' : '') + ' aria-label="' + esc(label) + '" title="' + esc(label) + '" data-state="' + item.state +
-          '"' + (item.flag === 'overdue' ? ' data-late' : '') + ' style="left:' + bar.left + '%;width:' + bar.width + '%"></span><span class="g-text" style="' + outside + '" aria-hidden="true">' + period + (item.flag === 'overdue' ? ' · ' + dueText(item) : '') + '</span></div></div>';
+        return '<div class="g-row" style="--f:' + bar.from + ';--n:' + bar.days + '"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') +
+          '</div><div class="g-track"><span class="g-bar" role="img"' + (can ? ' data-jump="' + esc(rowKey(doc, item)) + '"' : '') + ' aria-label="' + esc(label) + '" title="' + esc(label) + '" data-state="' + item.state + '"' + (item.flag === 'overdue' ? ' data-late' : '') +
+          '></span><span class="g-text"' + (gantt.print && bar.from + bar.days > range.days * 0.72 ? ' data-side="before"' : '') + ' aria-hidden="true">' + period + (item.flag === 'overdue' ? ' · ' + dueText(item) : '') + '</span></div></div>';
       };
       const rows = [...new Set(items.map(item => item.process))].map(process => {
         const group = shown.filter(entry => entry.item.process === process);
-        return group.length ? '<div class="g-block" style="--h:' + hueOf(summary, process) + '"><div class="g-process"><b>' + esc(process || '未分類') + '</b></div><div class="g-rows">' + group.map(draw).join('') + '</div></div>' : '';
+        return group.length ? '<div class="g-block" style="--h:' + hueOf(summary, process) + '"><div class="g-process"><b>' + esc(process || '未分類') + '</b></div><div class="g-rows">' + grid + group.map(draw).join('') + '</div></div>' : '';
       }).join('');
-      return '<section class="g-group"><header><button type="button" class="link" data-open-plan="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</button><small>' + summary.done + '/' + summary.total + ' 完成</small></header>' + (rows || '<p class="g-none">這段期間沒有排定日期的事項</p>') +
-        (undated.length ? '<details><summary>' + undated.length + ' 項沒有明確日期</summary><ul>' + undated.map(item => '<li>' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') + '<small>' + esc(item.date || '未填日期') + ' · ' + esc(item.status || '未填') + '</small></li>').join('') + '</ul></details>' : '') + '</section>';
+      return '<section class="g-group"><header><button type="button" class="link" data-open-plan="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</button><small>' + summary.done + '/' + summary.total + ' 完成</small></header>' + (rows || '<p class="g-none">' + (gantt.print ? '這段期間沒有排定日期的事項' : '沒有排定日期的事項') + '</p>') +
+        (unplaced.length ? '<details><summary>' + unplaced.length + ' 項沒有明確日期' + (far.length ? '，或日期超過前後三年' : '') + '</summary><ul>' + unplaced.map(item => '<li>' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') + '<small>' + esc(item.date || '未填日期') + ' · ' + esc(item.status || '未填') + '</small></li>').join('') + '</ul></details>' : '') + '</section>';
     }).join('');
-    app.setHtml($('ganttChart'), '<div class="legend"><span data-state="done">已完成</span><span data-state="active">進行中</span><span data-state="todo">待處理</span><span data-state="hold">擱置</span><span class="is-late">逾期</span><small>顏色代表流程，點事項可到時程規劃修改</small></div><div class="gantt"><div class="g-block g-head"><div class="g-process">流程</div><div class="g-row"><div class="g-label">事項</div><div class="g-track">' +
-      range.months.map(iso => '<b style="left:' + position(iso) + '%">' + Number(iso.slice(5, 7)) + ' 月</b>').join('') + weeks.map(iso => '<span style="left:' + position(iso) + '%">' + shortDate(iso) + '</span>').join('') + '</div></div></div>' + body + '</div>');
+    const monthLabel = (month, index) => (gantt.print || !index || month.iso.slice(5, 7) === '01' ? month.iso.slice(0, 4) + '年' : '') + Number(month.iso.slice(5, 7)) + '月';
+    app.setHtml($('ganttChart'), '<div class="legend"><span data-state="done">已完成</span><span data-state="active">進行中</span><span data-state="todo">待處理</span><span data-state="hold">擱置</span><span class="is-late">逾期</span><small>顏色代表流程，點事項可到時程規劃修改<span class="g-tip">；按住時間軸可拖曳，Ctrl＋滾輪可縮放</span></small></div>' +
+      '<div class="gantt" tabindex="0" role="region" aria-label="甘特圖，可左右捲動" style="--days:' + range.days + '"><div class="g-block g-head"><div class="g-process">流程</div><div class="g-row"><div class="g-label">事項</div><div class="g-track">' +
+      months.map((month, index) => '<b style="--f:' + month.from + ';--n:' + month.days + '"><em>' + monthLabel(month, index) + '</em></b>').join('') + '<div class="g-ticks">' + (gantt.print ? ticksHtml(range, tickStep(960 / range.days)) : '') + '</div></div></div></div>' + body + '</div>');
+    if (gantt.print) { gantt.box = null; return; }
+    const box = $('ganttChart').querySelector('.gantt');
+    if (gantt.box !== box) {
+      gantt.box = box;
+      gantt.rows = [...box.querySelectorAll('.g-rows .g-row')].map(row => { const text = row.querySelector('.g-text'), from = Number(row.style.getPropertyValue('--f')); return {text: text, from: from, to: from + Number(row.style.getPropertyValue('--n')), width: text.offsetWidth + 12, side: ''}; });
+    }
+    gantt.range = range;
+    gantt.origin = dayNumber(range.start);
+    layoutGantt(0);
+  }
+  /** 日期刻度依寬度改成每天、每週、每兩週或每四週；週刻度從週一起算。 */
+  const tickStep = day => [1, 7, 14, 28].find(step => step * day >= 42) || 28;
+  function ticksHtml(range, step) {
+    let html = '';
+    for (let day = step === 1 ? 0 : (8 - new Date(range.start + 'T00:00:00Z').getUTCDay()) % 7; day < range.days; day += step) html += '<span style="--f:' + day + '">' + shortDate(addDays(range.start, day)) + '</span>';
+    return html;
+  }
+  /** 100% 時從上個月初開始，和三個月的版面相同；今天會太靠邊或看不到時，改放在畫面中央。 */
+  function ganttHome() {
+    const now = dayNumber(plans.today()), home = dayNumber(monthStart(plans.today(), -1)), days = gantt.view / gantt.day;
+    return now - home > days * 0.3 && now - home < days * 0.9 ? home : now + 0.5 - days / 2;
+  }
+  /** 依畫面寬度與比例計算一天的寬度，並保持 x（距時間軸左緣 px）那一天的位置不動。100% 是三個月剛好填滿。 */
+  function layoutGantt(x) {
+    const box = gantt.box, today = plans.today();
+    if (!box || !box.clientWidth || gantt.print) return;
+    const track = box.querySelector('.g-head .g-track'), ticks = box.querySelector('.g-ticks'), rem = parseFloat(global.getComputedStyle(global.document.documentElement).fontSize);
+    gantt.pin = track.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientLeft + box.scrollLeft;
+    gantt.view = Math.max(1, box.clientWidth - gantt.pin);
+    const base = Math.max(gantt.view, parseFloat(global.getComputedStyle(box).getPropertyValue('--gt')) * rem) / daysBetween(monthStart(today, -1), monthStart(today, 2));
+    const low = Math.ceil(Math.max(-2, Math.log2(MIN_DAY / base)) * 10) / 10, focus = gantt.at === null ? null : gantt.at + x / gantt.day;
+    gantt.least = 2 ** low;
+    const zoom = Math.min(MAX_ZOOM, Math.max(gantt.least, gantt.zoom)), percent = Math.round(zoom * 100) + '%';
+    gantt.day = base * zoom;
+    gantt.at = focus === null ? ganttHome() : focus - x / gantt.day;
+    box.style.setProperty('--day', gantt.day + 'px');
+    const step = String(tickStep(gantt.day));
+    if (ticks.dataset.step !== step) { ticks.dataset.step = step; ticks.innerHTML = ticksHtml(gantt.range, Number(step)); }
+    const left = (gantt.at - gantt.origin) * gantt.day, top = gantt.top;
+    if (Math.abs(box.scrollLeft - left) > 1) box.scrollLeft = left;
+    if (Math.abs(box.scrollTop - top) > 1) box.scrollTop = top;
+    $('ganttZoom').min = low;
+    $('ganttZoom').value = Math.log2(zoom);
+    $('ganttZoom').setAttribute('aria-valuetext', percent);
+    $('ganttZoomReset').textContent = percent;
+    syncGantt();
+  }
+  /** 捲動後更新上方的月份與每一列日期文字的位置。 */
+  function syncGantt() {
+    const box = gantt.box;
+    if (!box || !box.clientWidth || gantt.print) return;
+    const left = box.scrollLeft, right = left + gantt.view, most = box.scrollWidth - box.clientWidth;
+    gantt.at = gantt.origin + left / gantt.day;
+    gantt.top = box.scrollTop;
+    const span = visibleSpan(), first = monthText(span.start), last = monthText(span.end);
+    $('ganttRange').textContent = first === last ? first : first + ' – ' + last;
+    $('ganttPrev').disabled = left < 1;
+    $('ganttNext').disabled = left > most - 1;
+    gantt.rows.forEach(row => {
+      const side = ganttSide(row.from * gantt.day, row.to * gantt.day, left, right, row.width);
+      if (side !== row.side) { row.side = side; row.text.dataset.side = side; }
+    });
+  }
+  function moveGantt(at) { if (gantt.box && gantt.day) { gantt.at = at; layoutGantt(0); } }
+  function stepGantt(change) {
+    const iso = dayIso(Math.round(gantt.at)), first = monthStart(iso, 0);
+    moveGantt(dayNumber(change > 0 ? monthStart(iso, 1) : first < iso ? first : monthStart(iso, -1)));
+  }
+  function zoomGantt(value, x) {
+    if (!gantt.box) return;
+    gantt.zoom = Math.min(MAX_ZOOM, Math.max(gantt.least, value));
+    save('ganttZoom', gantt.zoom.toFixed(4));
+    layoutGantt(x === undefined ? gantt.view / 2 : x);
+  }
+  function connectGantt() {
+    const chart = $('ganttChart');
+    $('ganttDoc').addEventListener('change', () => { gantt.top = 0; renderGantt(); });
+    $('ganttDone').addEventListener('change', renderGantt);
+    $('ganttPrev').addEventListener('click', () => stepGantt(-1));
+    $('ganttNext').addEventListener('click', () => stepGantt(1));
+    $('ganttToday').addEventListener('click', () => moveGantt(ganttHome()));
+    $('ganttZoom').addEventListener('input', event => zoomGantt(2 ** Number(event.target.value)));
+    $('ganttZoomReset').addEventListener('click', () => zoomGantt(1));
+    chart.addEventListener('scroll', event => { if (event.target === gantt.box) syncGantt(); }, {capture: true, passive: true});
+    chart.addEventListener('wheel', event => {
+      if (!(event.ctrlKey || event.metaKey) || !gantt.box || !gantt.box.contains(event.target)) return;
+      event.preventDefault();
+      const delta = event.deltaMode ? event.deltaY * 33 : event.deltaY, x = event.clientX - gantt.box.getBoundingClientRect().left - gantt.pin;
+      zoomGantt(gantt.zoom * 2 ** (-delta / 400), Math.max(0, x));
+    }, {passive: false});
+    // 滑鼠按住時間軸拖曳；觸控使用瀏覽器原本的捲動。
+    chart.addEventListener('pointerdown', event => {
+      if (event.pointerType !== 'mouse' || event.button || !gantt.box || !event.target.closest('.g-track')) return;
+      gantt.drag = {id: event.pointerId, x: event.clientX, y: event.clientY, left: gantt.box.scrollLeft, top: gantt.box.scrollTop};
+    });
+    chart.addEventListener('pointermove', event => {
+      const drag = gantt.drag, box = gantt.box;
+      if (!drag || !box || event.pointerId !== drag.id) return;
+      const x = event.clientX - drag.x, y = event.clientY - drag.y;
+      if (!gantt.dragged) { if (Math.hypot(x, y) < 5) return; gantt.dragged = true; chart.setPointerCapture(drag.id); chart.classList.add('is-dragging'); }
+      box.scrollLeft = drag.left - x;
+      box.scrollTop = drag.top - y;
+    });
+    const drop = () => { if (!gantt.drag) return; gantt.drag = null; chart.classList.remove('is-dragging'); global.setTimeout(() => { gantt.dragged = false; }); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => chart.addEventListener(type, drop));
+    chart.addEventListener('pointerleave', () => { if (!gantt.dragged) gantt.drag = null; });
+    chart.addEventListener('click', event => {
+      if (gantt.dragged) { event.preventDefault(); event.stopPropagation(); return; } // 拖曳放開時不算點事項。
+      const row = gantt.rows.find(entry => entry.text === event.target);
+      if (row && (row.side === 'left' || row.side === 'right')) moveGantt(gantt.origin + row.from - gantt.view / gantt.day * 0.3);
+    }, true);
+    global.addEventListener('resize', () => layoutGantt(0));
+    global.addEventListener('beforeprint', () => { if (!$('view-gantt').hidden && gantt.box && gantt.day) { gantt.print = true; renderGantt(); } });
+    global.addEventListener('afterprint', () => { if (gantt.print) { gantt.print = false; renderGantt(); } });
   }
 
   /* ---------- 企劃書 ---------- */
@@ -563,9 +697,7 @@
     global.addEventListener('beforeunload', event => { if (state.ops.some(op => !op.error) || (state.editor && clean(state.editor.input.value) !== clean(state.editor.before))) event.preventDefault(); });
     $('planSearch').addEventListener('input', event => { state.query = event.target.value; renderSchedule(); });
     $('planFilters').addEventListener('click', event => { const button = event.target.closest('[data-segment]'); if (button) { state.segment = button.dataset.segment; app.render(); } });
-    $('ganttDoc').addEventListener('change', renderGantt);
-    $('ganttDone').addEventListener('change', renderGantt);
-    [['ganttPrev', -1], ['ganttNext', 1], ['ganttToday', 0]].forEach(([id, change]) => $(id).addEventListener('click', () => { state.offset = change ? state.offset + change : 0; renderGantt(); }));
+    connectGantt();
     $('docAdd').addEventListener('click', openAdd);
     $('docList').addEventListener('pointerdown', dragStart);
     $('docList').addEventListener('click', event => {
@@ -575,5 +707,5 @@
     });
   }
 
-  global.GamePMPlanner = {connect: connect, render: render, pure: {ganttRange: ganttRange, ganttItem: ganttItem, dropTarget: dropTarget}};
+  global.GamePMPlanner = {connect: connect, render: render, pure: {ganttRange: ganttRange, ganttItem: ganttItem, ganttSide: ganttSide, dropTarget: dropTarget}};
 })(typeof window === 'undefined' ? globalThis : window);

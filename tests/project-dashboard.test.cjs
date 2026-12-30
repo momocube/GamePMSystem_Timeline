@@ -147,13 +147,37 @@ test('editing one field keeps unknown data and leaves other fields out of the wr
   assert.equal(app.stable({a: 1, b: 2}), app.stable({b: 2, a: 1}));
 });
 
-test('gantt bars are clipped to the visible months and weeks start on Wednesday', () => {
-  const context = loadApp(), {ganttRange, ganttItem} = context.GamePMPlanner.pure, {weekStart} = context.GamePMWork.pure;
-  const range = ganttRange('2026-12-29', 0);
-  assert.deepEqual([range.start, range.end, range.days], ['2026-11-01', '2027-01-31', 92]);
+test('gantt timeline covers every dated item, limits mistyped years and keeps bars in day units', () => {
+  const {ganttRange, ganttItem} = loadApp().GamePMPlanner.pure, today = '2026-12-29', span = items => { const range = ganttRange(today, items); return [range.start, range.end]; };
+  assert.deepEqual(span([]), ['2026-06-01', '2027-12-31']);
+  assert.deepEqual(span([{start: '', due: ''}, {start: '2026-03-20', due: '2026-04-01'}, {start: '2027-12-30', due: '2028-01-05'}]), ['2026-03-01', '2028-03-31']);
+  assert.deepEqual(span([{start: '2062-01-01', due: '2062-01-03'}, {start: '2016-01-01', due: '2016-01-03'}]), ['2026-06-01', '2027-12-31']);
+  assert.deepEqual(span([{start: '2016-01-01', due: '2027-01-03'}]), ['2023-12-01', '2027-12-31']);
+  const range = {start: '2026-11-01', end: '2027-01-31', days: 92};
   assert.equal(ganttItem({start: '2026-10-01', due: '2026-10-31'}, range), null);
+  assert.equal(ganttItem({start: '2027-02-01', due: '2027-02-02'}, range), null);
   assert.equal(ganttItem({start: '', due: ''}, range), null);
-  assert.deepEqual(plain(ganttItem({start: '2026-10-20', due: '2026-11-01'}, range)), {left: 0, width: 100 / 92});
+  assert.deepEqual(plain(ganttItem({start: '2026-10-20', due: '2026-11-01'}, range)), {from: 0, days: 1});
+  assert.deepEqual(plain(ganttItem({start: '2026-12-02', due: '2027-01-05'}, range)), {from: 31, days: 35});
+});
+
+test('gantt date text stays readable wherever the bar is scrolled', () => {
+  const {ganttSide} = loadApp().GamePMPlanner.pure;
+  assert.equal(ganttSide(100, 200, 0, 1000, 80), '');
+  assert.equal(ganttSide(100, 200, 200, 1200, 80), 'left');
+  assert.equal(ganttSide(1000, 1100, 0, 1000, 80), 'right');
+  assert.equal(ganttSide(900, 950, 0, 1000, 80), 'before');
+  assert.equal(ganttSide(0, 3000, 1000, 2000, 80), 'over');
+  assert.equal(ganttSide(50, 120, 0, 160, 80), '');
+});
+
+test('reports sent under a sign-in id belong to the member who now owns that Google account', () => {
+  const {claimReports} = loadApp().GamePMApp.pure, members = [{id: '米4', googleUid: 'abc'}, {id: 'g_new', googleUid: 'new'}, {id: 'M'}];
+  assert.deepEqual(plain(claimReports(['g_abc', 'g_new', 'M', 'g_other', '鮪5'].map(member => ({member})), members)).map(report => report.member), ['米4', 'g_new', 'M', 'g_other', '鮪5']);
+});
+
+test('weeks start on Wednesday', () => {
+  const {weekStart} = loadApp().GamePMWork.pure;
   assert.equal(weekStart('2026-12-29', 0), '2026-12-23');
   assert.equal(weekStart('2026-12-30', 0), '2026-12-30');
   assert.equal(weekStart('2026-12-30', -1), '2026-12-23');

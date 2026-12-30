@@ -61,6 +61,9 @@ h2{font-size:1rem}
 .stepper span{min-width:7rem;text-align:center;font-weight:500}
 .stepper .btn{width:2.375rem;padding:0;font-size:1.125rem}
 .check{display:flex;align-items:center;gap:0.375rem}
+.zoom{display:flex;align-items:center;gap:0.5rem;white-space:nowrap}
+#ganttZoom{width:8rem;min-width:0;min-height:0;padding:0;border:0;background:none;accent-color:var(--accent);cursor:pointer}
+.zoom .btn{min-width:4rem;padding:0.375rem 0.5rem;font-variant-numeric:tabular-nums}
 .table-box thead tr:first-child th:first-child{border-top-left-radius:var(--radius)}
 .table-box thead tr:first-child th:last-child{border-top-right-radius:var(--radius)}
 .table-box{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
@@ -232,7 +235,7 @@ button.chip::after{content:'▾';margin-left:0.3125rem;font-size:0.6875rem;opaci
 /* 甘特圖 */
 .legend{display:flex;flex-wrap:wrap;gap:0.25rem 1.125rem;margin-bottom:0.625rem;color:var(--sub);font-size:0.875rem}
 .legend{--h:#566172;align-items:center}
-.legend span::before{content:'';display:inline-block;width:1.5rem;height:0.8125rem;margin-right:0.4375rem;border-radius:0.25rem;vertical-align:-2px}
+.legend>span::before{content:'';display:inline-block;width:1.5rem;height:0.8125rem;margin-right:0.4375rem;border-radius:0.25rem;vertical-align:-2px}
 /* 顏色分流程，填法分狀態：實心進行中、淺色已完成、空心待處理、斜線擱置。 */
 :is(.legend span::before,.g-bar){background:var(--h)}
 .legend [data-state]::before{background:var(--h)}
@@ -240,12 +243,13 @@ button.chip::after{content:'▾';margin-left:0.3125rem;font-size:0.6875rem;opaci
 .legend [data-state=todo]::before,.g-bar[data-state=todo]{background:#fff;box-shadow:inset 0 0 0 2px var(--h)}
 .legend [data-state=hold]::before,.g-bar[data-state=hold]{background:repeating-linear-gradient(135deg,var(--h) 0 3px,#fff 3px 0.4375rem);box-shadow:inset 0 0 0 1px var(--h)}
 .legend .is-late::before{background:#fff;outline:2px solid var(--red);outline-offset:-2px}
-.gantt{--gp:clamp(8rem,11vw,13rem);--gl:clamp(15rem,21vw,25rem);--gt:47.5rem;overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
-/* 三欄：流程（同流程合併成一格）、事項、時間。 */
-.gantt>*{min-width:calc(var(--gp) + var(--gl) + var(--gt))}
+.gantt{--gp:clamp(8rem,11vw,13rem);--gl:clamp(15rem,21vw,25rem);--gt:47.5rem;--day:10px;overflow:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
+/* 三欄：流程（同流程合併成一格）、事項、時間。時間軸的位置都是 --day（一天的寬度）乘上天數：--f 是第幾天，--n 是幾天。--gt 是 100% 時三個月的最小寬度。 */
+.gantt:focus-visible{outline-offset:-2px}
+.gantt>*{width:calc(var(--gp) + var(--gl) + var(--day)*var(--days));min-width:100%}
 .g-block{display:grid;grid-template-columns:var(--gp) minmax(0,1fr)}
-.g-rows{display:grid}
-.g-row{display:grid;grid-template-columns:var(--gl) minmax(var(--gt),1fr)}
+.g-rows{position:relative;display:grid}
+.g-row{display:grid;grid-template-columns:var(--gl) minmax(0,1fr)}
 .g-group .g-block{border-top:1px solid var(--line)}
 .g-process{position:sticky;left:0;z-index:4;display:flex;align-items:center;justify-content:center;min-width:0;padding:0.5rem 0.75rem 0.5rem 1rem;border-right:1px solid var(--line);background:color-mix(in srgb,var(--h,#fff) 13%,#fff);text-align:center}
 .g-group .g-process{box-shadow:inset 0.3125rem 0 var(--h)}
@@ -259,13 +263,17 @@ button.chip::after{content:'▾';margin-left:0.3125rem;font-size:0.6875rem;opaci
 button.g-name:hover b{color:var(--accent);text-decoration:underline}
 .g-row+.g-row{border-top:1px solid var(--soft)}
 .g-process b{min-width:0;color:color-mix(in srgb,var(--h) 78%,#000);overflow-wrap:anywhere}
-.g-track{position:relative;min-height:2.25rem;overflow:hidden}
+.g-track{position:relative;min-height:2.25rem;overflow:clip;cursor:grab;user-select:none;-webkit-user-select:none}
+.g-rows .g-track{display:flex;align-items:center}
+.is-dragging :is(.g-track,.g-bar,.g-text){cursor:grabbing!important}
 .g-row:hover .g-track,.g-row:hover .g-label{background:#fafbfc}
 .g-head{border-bottom:1px solid var(--line);color:var(--sub);font-size:0.875rem}
 .g-head .g-track{min-height:3.125rem}
-.g-head b,.g-head .g-track span{position:absolute;padding-left:0.3125rem;border-left:1px solid var(--line-strong);white-space:nowrap}
-.g-head b{top:3px;color:var(--text)}
-.g-head .g-track span{bottom:2px;border-color:var(--line);font-size:0.75rem}
+.g-head b,.g-ticks span{position:absolute;left:calc(var(--day)*var(--f));padding-left:0.3125rem;border-left:1px solid var(--line-strong);white-space:nowrap}
+.g-head b{top:3px;width:calc(var(--day)*var(--n));overflow:clip;color:var(--text)}
+/* 月份名稱在該月範圍內跟著畫面移動，左緣一定看得到目前月份。 */
+.g-head em{position:sticky;left:calc(var(--gp) + var(--gl) + 0.3125rem);display:inline-block;font-style:normal}
+.g-ticks span{bottom:2px;border-color:var(--line);font-size:0.75rem}
 .g-group+.g-group{border-top:1px solid var(--line-strong)}
 .g-group header{position:sticky;left:0;display:inline-flex;align-items:baseline;gap:0.625rem;padding:0.75rem 0.875rem 0.25rem}
 .g-group header .link{font-size:1rem}
@@ -273,12 +281,23 @@ button.g-name:hover b{color:var(--accent);text-decoration:underline}
 .g-group summary{cursor:pointer}
 .g-group li .g-name,.g-group li .g-name span{margin:0;text-align:left}
 .g-group li{display:flex;flex-wrap:wrap;gap:2px 0.75rem;padding:3px 0 3px 1rem;color:var(--text)}
-.g-month,.g-today{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
-.g-today{z-index:1;width:2px;background:var(--red);opacity:.55}
-.g-bar{position:absolute;z-index:2;top:50%;height:1.25rem;transform:translateY(-50%);min-width:0.5625rem;border-radius:0.3125rem}
+.g-grid{position:absolute;z-index:1;top:0;right:0;bottom:0;left:var(--gl);overflow:clip;pointer-events:none}
+.g-month,.g-today{position:absolute;top:0;bottom:0;left:calc(var(--day)*var(--f));width:1px;background:var(--line)}
+.g-today{width:2px;background:var(--red);opacity:.55}
+.g-bar{position:absolute;z-index:2;top:50%;left:calc(var(--day)*var(--f));width:calc(var(--day)*var(--n));height:1.25rem;transform:translateY(-50%);min-width:0.5625rem;border-radius:0.3125rem}
 .g-bar[data-jump]{cursor:pointer}
 .g-bar[data-late]{outline:2px solid var(--red);outline-offset:1px}
-.g-text{position:absolute;z-index:2;top:50%;transform:translateY(-50%);padding:0 0.5rem;color:var(--sub);font-size:0.8125rem;white-space:nowrap}
+.g-text{position:relative;z-index:2;flex:none;margin-left:calc(var(--day)*var(--f) + max(var(--day)*var(--n),0.5625rem));padding:0 0.5rem;color:var(--sub);font-size:0.8125rem;white-space:nowrap}
+.g-text[data-side=before]{margin-left:calc(var(--day)*var(--f));transform:translateX(-100%)}
+/* 橫條在畫面外時，日期停在該側邊緣，點一下就移過去。 */
+.g-text:is([data-side=left],[data-side=right],[data-side=over]){position:sticky;right:0.25rem;left:calc(var(--gp) + var(--gl));border-radius:0.25rem;background:rgb(255 255 255/.9)}
+/* 靠右時從列尾往回停；保留左邊距會讓文字停不到畫面內。 */
+.g-track:has(>[data-side=right]){justify-content:flex-end}
+.g-text:is([data-side=left],[data-side=right],[data-side=over]){margin-left:0}
+.g-text:is([data-side=left],[data-side=right]){cursor:pointer}
+.g-text:is([data-side=left],[data-side=right]):hover{color:var(--accent);text-decoration:underline}
+.g-text[data-side=left]::before{content:"‹ "}
+.g-text[data-side=right]::after{content:" ›"}
 
 /* 全員工作 */
 .report-form{display:grid;grid-template-columns:10rem 8.75rem 13.75rem minmax(15rem,1fr) auto;align-items:end;gap:0.75rem;margin-bottom:1.125rem;padding:1rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
@@ -296,6 +315,7 @@ button.g-name:hover b{color:var(--accent);text-decoration:underline}
 .week .is-today{background:#f3f7fd}
 .week thead .is-today,.week thead .is-today b{color:var(--accent)}
 .person{display:flex;align-items:center;gap:0.5rem;font-size:0.9375rem}
+.person>span:last-child{min-width:0;overflow-wrap:anywhere}
 .person small{display:block;font-weight:400}
 .report{display:block;width:100%;margin-bottom:0.375rem;padding:0.375rem 0.5625rem;border:1px solid var(--line);border-radius:0.375rem;background:var(--surface);text-align:left}
 .report:hover{border-color:var(--accent)}
@@ -422,13 +442,18 @@ input[type=color]{width:2.125rem;height:2.125rem;padding:2px;border:1px solid va
   .projects .c-more,.plan .c-edit{padding-right:0.375rem;padding-left:0.375rem}
 }
 @media screen and (min-width:1290px){
-  /* 日期列固定在上方；流程名稱在合併格內跟著畫面移動，捲到哪都看得到。 */
-  .gantt{overflow:clip}
-  .g-head{position:sticky;top:3.5rem;z-index:6;background:var(--surface)}
-  .g-group .g-process b{position:sticky;top:7.25rem;bottom:1rem}
   :is(.plan-box:not(.is-scroll),.table-box:has(.projects)){overflow:visible}
   :is(.plan-box:not(.is-scroll),.table-box:has(.projects)) thead{position:sticky;z-index:5;top:3.5rem}
 }
+@media screen and (min-width:761px){
+  /* 甘特圖在自己的框內捲動，左右捲軸和日期列一直看得到；流程名稱在合併格內跟著畫面移動。 */
+  #view-gantt{display:flex;flex-direction:column;height:calc(100dvh - 6.5rem);min-height:30rem;margin-bottom:-2rem}
+  #ganttChart{display:flex;flex:1 1 0;flex-direction:column;min-height:0}
+  .gantt{flex:0 1 auto;min-height:0}
+  .g-head{position:sticky;top:0;z-index:6;background:var(--surface)}
+  .g-group .g-process b{position:sticky;top:4.25rem;bottom:1rem}
+}
+@media(hover:none){.g-tip{display:none}}
 @media(max-width:1330px){
   .report-form{grid-template-columns:repeat(3,minmax(0,1fr))}
   .report-form .grow{grid-column:1/-1}
@@ -488,12 +513,15 @@ input[type=color]{width:2.125rem;height:2.125rem;padding:2px;border:1px solid va
   .week td{padding:0.25rem 0;border:0!important;background:none!important}
   .week td::before{content:attr(data-label);color:var(--sub);font-size:0.875rem}
   .week .is-blank{display:none}
-  .gantt{--gp:4.75rem;--gl:9.5rem;--gt:38.75rem}
-  .g-process{position:static;padding:0.375rem 0.25rem 0.375rem 0.5rem;font-size:0.875rem}
-  .g-label{left:0;justify-content:flex-start}
+  .zoom{flex-basis:100%}
+  #ganttZoom{flex:1 1 auto}
+  .gantt{--gp:4.25rem;--gl:8.5rem;--gt:38.75rem}
+  .g-process{padding:0.375rem 0.25rem 0.375rem 0.5rem;font-size:0.875rem}
+  .g-label{justify-content:flex-start}
   .g-name{text-align:left}
   .g-name span{margin:0}
   .g-label{padding:0.25rem 0.5rem;font-size:0.875rem}
+  .g-text:is([data-side=left],[data-side=right],[data-side=over]){max-width:calc(100vw - 2rem - var(--gp) - var(--gl));white-space:normal}
   .g-group details,.g-none{max-width:calc(100vw - 1.5rem)}
   .settings-list li{flex-wrap:wrap}
   .tree-head{display:none}
@@ -520,7 +548,8 @@ input[type=color]{width:2.125rem;height:2.125rem;padding:2px;border:1px solid va
   .page-head{margin-bottom:0.375rem}
   h1{font-size:15pt}
   .table-box,.gantt{overflow:visible;border:0}
-  .gantt{--gp:7rem;--gl:14rem;--gt:0px}
+  .gantt{--gp:7rem;--gl:14rem;--day:calc((100cqw - 21rem)/var(--days))!important;container-type:inline-size}
+  .g-tip{display:none}
   .g-row{break-inside:avoid}
   .projects,.plan,.docs,.week{min-width:0}
   .split,.split.is-closed{display:block}

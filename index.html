@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap">
-<link rel="stylesheet" href="styles.css?v=20261230-3">
+<link rel="stylesheet" href="styles.css?v=20261230-4">
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
@@ -91,6 +91,7 @@
           <label class="check"><input type="checkbox" id="ganttDone" checked>顯示已完成</label>
           <div class="stepper"><button type="button" id="ganttPrev" class="btn" aria-label="往前一個月">‹</button><span id="ganttRange"></span><button type="button" id="ganttNext" class="btn" aria-label="往後一個月">›</button></div>
           <button type="button" id="ganttToday" class="btn">回到今天</button>
+          <div class="zoom"><label for="ganttZoom">顯示寬度</label><input type="range" id="ganttZoom" min="-2" max="2" step="0.1" value="0"><button type="button" id="ganttZoomReset" class="btn" title="恢復 100%">100%</button></div>
         </div>
       </div>
       <div id="ganttChart"></div>
@@ -132,10 +133,10 @@
 <div id="menu" class="menu" role="menu" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="project-dashboard.js?v=20261230-3"></script>
-<script src="project-planning.js?v=20261230-3"></script>
-<script src="work-reports.js?v=20261230-3"></script>
+<script src="project-dashboard.js?v=20261230-4"></script>
+<script src="project-planning.js?v=20261230-4"></script>
+<script src="work-reports.js?v=20261230-4"></script>
 <script src="weekly-report.js?v=20261113-projects"></script>
-<script src="app.js?v=20261230-3"></script>
+<script src="app.js?v=20261230-4"></script>
 </body>
 </html>
