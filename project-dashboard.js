@@ -273,13 +273,17 @@
     // 專案清單沒有確實載入時，不能把企劃書當成新專案。
     if (!state.linksReady || !app.isLoaded() || !app.getCurrentMemberId()) return;
     invalidate();
-    const missing = context().placed.filter(item => !item.target && (item.doc.rows.length || state.wanted.has(item.doc.id)) && !state.adding.has(item.doc.id));
+    const placed = context().placed, at = state.generatedAt, missing = placed.filter(item => !item.target && (item.doc.rows.length || state.wanted.has(item.doc.id)) && !state.adding.has(item.doc.id));
+    // 只靠名稱對到的已封存專案不記歸屬，之後建立同名專案時才會改用新的。
+    const owned = placed.filter(({doc, target}) => target && target.trunk && (!target.trunk.archived || state.links.some(link => link && link.docId === doc.id)))
+      .map(({doc, target}) => ({docId: doc.id, name: projectName(doc.name), trunkId: target.trunk.id, branchId: target.branch ? target.branch.id : ''}));
     const added = [];
     for (const {doc} of missing) {
       state.adding.add(doc.id);
       try {
         const name = projectName(doc.name);
         if (await app.createTrunk({id: 'doc_' + doc.id, name: name, manualUpdatedAt: 0, autoAddedAt: Date.now()})) added.push(name);
+        owned.push({docId: doc.id, name: name, trunkId: 'doc_' + doc.id, branchId: ''});
         state.wanted.delete(doc.id);
       } catch (error) {
         state.adding.delete(doc.id);
@@ -288,6 +292,10 @@
       }
     }
     if (added.length) app.toast('已自動加入專案：' + added.join('、'));
+    try {
+      const renamed = await app.followNames(owned, at);
+      if (renamed.length) app.toast('企劃書改名了，專案名稱已跟著更新：' + renamed.join('、'));
+    } catch (error) { console.warn('Follow names failed:', error); }
   }
   function isBlank(trunk) {
     return !(trunk.branches || []).length && !(trunk.plannerItems || []).length && !(trunk.owners || []).length && !(trunk.resources || []).length &&

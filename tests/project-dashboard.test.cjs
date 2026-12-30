@@ -187,6 +187,19 @@ function arranged(move, change) {
   return {next, model: plain(model), names: id => next.trunks[id] && next.trunks[id].branches.map(item => item.id), link: id => next.links.find(item => item.docId === id)};
 }
 
+test('a renamed document renames its project or branch unless that has its own name', () => {
+  const {renameWith, normalizeTrunk} = loadApp().GamePMApp.pure;
+  const names = (trunk, branchId, before, after) => { const next = renameWith(normalizeTrunk('t', trunk), branchId, before, after); return next && [next.name, ...plain(next.branches).map(item => item.name)]; };
+  const laser = {name: '雷射槍', branches: [{id: 'old', name: '雷射槍', archived: true}, {id: 'b', name: '雷射槍'}]}, light = {name: '光域', branches: [{id: 'scan', name: '掃碼Pro'}, {id: 'other', name: '其他'}]};
+  assert.deepEqual(names(laser, '', '雷射槍模式', '雷射槍二代'), ['雷射槍二代', '雷射槍', '雷射槍二代']);
+  assert.deepEqual(names(laser, 'b', '雷射槍模式', '雷射槍二代'), ['雷射槍二代', '雷射槍', '雷射槍二代']);
+  assert.deepEqual(names(light, 'scan', '704_掃碼Pro', '掃碼倖存者'), ['光域', '掃碼倖存者', '其他']);
+  assert.equal(names(light, '', '704_掃碼Pro', '掃碼倖存者'), null);
+  assert.equal(names(light, 'missing', '704_掃碼Pro', '掃碼倖存者'), null);
+  assert.equal(names(laser, '', '雷射槍模式', '704_雷射槍'), null);
+  assert.deepEqual(names({name: '掃碼pro'}, '', '掃碼pro', '掃碼Pro'), ['掃碼Pro']);
+});
+
 test('projects and branches can be reordered without touching anything else', () => {
   let view = arranged({trunkId: 'c', to: {level: 'project', before: 'a'}});
   assert.deepEqual(view.next.order, ['c', 'a', 'b', 'doc_x']);

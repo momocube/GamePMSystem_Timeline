@@ -351,7 +351,7 @@
     const link = issue => issue.id ? '<a href="' + esc(plans.documentUrl(issue.id)) + '" target="_blank" rel="noopener noreferrer">' + esc(issue.name) + ' ↗</a>' : esc(issue.name);
     // 沒有規劃表是正常情況，收起來當捷徑；讀取失敗才需要處理，直接列出。
     const plain = plans.issues().filter(issue => /^找不到規劃表/.test(issue.reason)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')), failed = plans.issues().filter(issue => !plain.includes(issue));
-    const loose = plans.placed().filter(({target}) => !target || !target.trunk || target.trunk.archived), trunks = activeTrunks();
+    const loose = plans.placed().filter(({target}) => !target || !target.trunk || target.trunk.archived || (target.branch && target.branch.archived)), trunks = activeTrunks();
     const groups = trunks.map(trunk => '<section class="tree-group" data-group="' + esc(trunk.id) + '">' + nodeRow(trunk) + activeBranches(trunk).map(branch => nodeRow(trunk, branch)).join('') + '</section>').join('');
     app.setHtml($('docList'), (plans.placed().length ? '' : '<p class="notice">' + esc(plans.emptyText()) + '</p>') + (groups ? '<p class="hint">按住 ⋮⋮ 拖拉可以調整順序。拖到另一個專案上，會變成它的枝幹；把枝幹拖到兩個專案之間，會變成獨立專案。</p><div class="tree-row tree-head"><span>專案</span><div class="tree-doc"><span>企劃書</span><span>進度</span><span>最近修改</span></div></div><div class="tree" id="docTree">' + groups + '</div>'
       : '<div class="empty-box"><p>' + (app.isLoaded() ? '還沒有專案' : '載入專案中…') + '</p></div>') +

@@ -23,7 +23,7 @@
 - trunks：專案，內嵌 branches（枝幹）與 todos（代辦）。holdState 空白為自動判斷，另有 hold、active；manualUpdatedAt 為最近手動修改；autoAddedAt 為自動加入時間，自動加入的 ID 為 doc_ 加文件 ID
 - dailyReports：每日回報；舊格式把多筆放在同一份文件的 entries，讀取時攤平
 - members：成員，active 控制在職或停用
-- settings：projectStatuses、priorities、categories；masterLinks 記錄企劃書的人工歸屬或不列入；projectOrder 記錄專案順序，沒排過的接在後面
+- settings：projectStatuses、priorities、categories；masterLinks 記錄每份企劃書的歸屬、不列入，以及上次看到的名稱（name、nameAt），用來判斷改名；projectOrder 記錄專案順序，沒排過的接在後面
 - 企劃書內容不寫入 Firestore
 - nodes（留言泡泡）、mentions（標註）、plannerItems、problemItems、resources、discordChannels：舊功能資料，保留在資料庫，現行頁面不讀取 nodes 與 mentions，也不顯示其他欄位
 
@@ -33,6 +33,7 @@
 - 上方可篩選逾期、擱置中、30 天沒更新、緊急，並列出 7 天內到期與已逾期事項
 - 可編輯狀態、優先度、負責人、專案狀況、枝幹與代辦；右鍵或「⋯」可新增枝幹、改名、封存、列印時隱藏。專案不提供刪除，只能封存
 - 企劃書依人工指定、同名專案、同名枝幹的順序對應，都沒有就自動新增專案；「704_」前綴與「模式」字尾不影響比對
+- 企劃書改名時，對應的專案或枝幹名稱跟著改；在網站上取了別的名字的不改。對到之後會記住歸屬，改名不會變成新專案
 - 擱置判斷：手動標示優先，其次為未完成枝幹皆擱置中、專案狀況以擱置／暫緩／暫停開頭、企劃書未完成事項皆擱置
 - 最近更新取企劃書修改日、總表修改、每日回報、枝幹開始日中最新者；擱置與已完成專案不提醒
 - 每次編輯以交易只寫入改到的欄位，可用提示上的「復原」或 Ctrl+Z 復原

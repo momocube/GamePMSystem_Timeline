@@ -4,7 +4,7 @@
   const FIREBASE = {apiKey: 'AIzaSyDsnZYISd2r9SjfgmvZVUehNRj9q8oCkvI', authDomain: 'game-pm-system02.firebaseapp.com',
     databaseURL: 'https://game-pm-system02-default-rtdb.asia-southeast1.firebasedatabase.app', projectId: 'game-pm-system02',
     storageBucket: 'game-pm-system02.firebasestorage.app', messagingSenderId: '377937018386', appId: '1:377937018386:web:8e02615883c42591bea2cb', measurementId: 'G-728T3M7WZL'};
-  const dashboard = global.GamePMDashboard, {esc, taipeiDate, addDays, isBlank} = dashboard.pure;
+  const dashboard = global.GamePMDashboard, {esc, taipeiDate, addDays, isBlank, matchKey} = dashboard.pure;
   const VIEWS = ['dashboard', 'schedule', 'gantt', 'work', 'documents'];
   const DEFAULTS = {
     projectStatuses: [{id: 'todo', label: '待處理', color: '#94a3b8'}, {id: 'wip', label: '製作中', color: '#4f86df'}, {id: 'testing', label: '測試中', color: '#eba91e'},
@@ -106,11 +106,24 @@
       put(next.order, home.id, id => id);
       home.branches = moved;
     } else moved.forEach(branch => put(home.branches, branch, item => item.id));
-    if (home.id !== source.id) relinks.forEach(([docId, branchId]) => { next.links = next.links.filter(link => link.docId !== docId).concat({docId: docId, trunkId: home.id, branchId: branchId}); });
+    if (home.id !== source.id) relinks.forEach(([docId, branchId]) => { next.links = next.links.filter(link => link.docId !== docId).concat(Object.assign({}, next.links.find(link => link.docId === docId), {docId: docId, trunkId: home.id, branchId: branchId})); });
+    return next;
+  }
+  /** 企劃書從 before 改名為 after 時，回傳改好名稱的專案；專案或枝幹取了別的名字、或不需要改時回傳 null。 */
+  function renameWith(trunk, branchId, before, after) {
+    const next = JSON.parse(JSON.stringify(trunk)), key = matchKey(before), changed = matchKey(after) !== key;
+    // 「雷射槍」對應「雷射槍模式_企劃書」這類寫法不同的名稱，只在名稱真的換掉時才跟著改。
+    const same = item => item.name.trim() === before || (changed && !!key && matchKey(item.name) === key);
+    const item = branchId ? next.branches.find(branch => branch.id === branchId) : next, children = next.branches.filter(branch => !branch.archived);
+    if (!item || before === after || !same(item)) return null;
+    // 專案底下只有一個同名枝幹時，兩層代表同一件事，一起改。
+    const other = children.length !== 1 ? null : item === next ? children[0] : item === children[0] ? next : null;
+    if (other && same(other)) other.name = after;
+    item.name = after;
     return next;
   }
 
-  const pure = {normalizeTrunk, orderIds, moveNode, stable, changedFields, flattenReports, loadWeekly};
+  const pure = {normalizeTrunk, orderIds, moveNode, renameWith, stable, changedFields, flattenReports, loadWeekly};
   global.GamePMApp = {pure: pure};
   if (!global.document) return;
 
@@ -363,6 +376,38 @@
   function newBranch(id, name) {
     return {id: id, name: name, status: '製作中', color: statusColor('製作中'), start: taipeiDate(), end: '', open: true, archived: false, owners: [], resources: [], todos: []};
   }
+  /**
+   * 記下每份企劃書的歸屬與名稱；名稱和上次記的不同就是改名，專案名稱在同一個交易更新，回傳改過的新名稱。
+   * at 是這批企劃書的讀取時間；比紀錄舊的內容不採用，避免還沒更新的頁面把名稱改回去。
+   */
+  async function followNames(entries, at) {
+    const known = dashboard.plans.links(), linkOf = (links, docId) => links.find(link => link && link.docId === docId), brief = link => stable(link ? [link.trunkId, link.branchId, link.name, link.ignored] : null);
+    const pending = entries.filter(({docId, name}) => { const link = linkOf(known, docId); return !link || (!link.ignored && (!link.name || (link.name !== name && at > (link.nameAt || '')))); });
+    if (!state.memberId || !pending.length) return [];
+    const result = await db.runTransaction(async transaction => {
+      const reference = db.collection('settings').doc('masterLinks'), snapshot = await transaction.get(reference), before = {}, after = {}, renamed = [];
+      let links = snapshot.exists ? list(snapshot.data().items) : [];
+      // 歸屬剛被別人改過的先不處理，下次讀取企劃書時再比對。
+      const ready = pending.filter(({docId}) => brief(linkOf(links, docId)) === brief(linkOf(known, docId)));
+      for (const {trunkId} of ready) {
+        if (before[trunkId]) continue;
+        const saved = await transaction.get(db.collection('trunks').doc(trunkId));
+        if (saved.exists) before[trunkId] = after[trunkId] = normalizeTrunk(trunkId, saved.data());
+      }
+      const found = ready.filter(({trunkId}) => before[trunkId]);
+      if (!found.length) return {links: links, renamed: renamed};
+      found.forEach(({docId, name, trunkId, branchId}) => {
+        const link = linkOf(links, docId), next = link && link.name ? renameWith(after[trunkId], branchId, link.name, name) : null;
+        if (next) { after[trunkId] = next; renamed.push(name); }
+        links = links.filter(item => item !== link).concat({docId: docId, trunkId: trunkId, branchId: branchId, name: name, nameAt: at});
+      });
+      Object.keys(after).forEach(id => { const patch = changedFields(before[id], after[id]); if (Object.keys(patch).length) transaction.update(db.collection('trunks').doc(id), patch); });
+      transaction.set(reference, {items: links});
+      return {links: links, renamed: renamed};
+    });
+    dashboard.plans.useLinks(result.links);
+    return result.renamed;
+  }
   function readableError(error) {
     const code = String(error && error.code || '');
     if (/resource-exhausted/.test(code)) return '今天的資料庫用量已滿，請稍後再試';
@@ -597,7 +642,7 @@
       getTrunks: () => state.trunks, isLoaded: () => state.trunksLoaded, getReports: () => state.reports, reportsReady: () => state.reportsReady,
       statuses: () => state.settings.projectStatuses, priorities: () => state.settings.priorities, categories: () => state.settings.categories, statusColor: statusColor, categoryColor: categoryColor,
       priority: id => state.settings.priorities.find(item => item.id === (id === 'highest' ? 'urgent' : id)) || state.settings.priorities.find(item => item.id === 'normal') || state.settings.priorities[0],
-      editTrunk: editTrunk, createTrunk: createTrunk, arrange: arrange, newBranch: newBranch, weekReports: weekReports, saveReport: saveReport, removeReport: removeReport
+      editTrunk: editTrunk, createTrunk: createTrunk, followNames: followNames, arrange: arrange, newBranch: newBranch, weekReports: weekReports, saveReport: saveReport, removeReport: removeReport
     };
     dashboard.connect(shared);
     global.GamePMPlanner.connect(shared);
