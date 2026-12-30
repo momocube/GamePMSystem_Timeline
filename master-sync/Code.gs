@@ -14,6 +14,11 @@ const CONFIG = Object.freeze({
 //   documentIds   檔名搜尋找不到、但一定要納入的文件 ID（逗號分隔）
 //   allowedEmails 公司網域以外也能使用的登入信箱（逗號分隔）
 function setting_(name) { return String(PropertiesService.getScriptProperties().getProperty(name) || '').split(/[\s,]+/).filter(Boolean); }
+/** 手動指定的文件，加上從網站新增的文件；後者各存一個 added_ 屬性，同時新增也不會互相覆蓋。 */
+function documentIds_() {
+  const added = PropertiesService.getScriptProperties().getKeys().filter(key => key.startsWith('added_')).map(key => key.slice(6));
+  return [...new Set(setting_('documentIds').concat(added))];
+}
 const COLUMNS = Object.freeze({
   process: ['流程', '分類', '階段'],
   name: ['名稱'],
@@ -58,7 +63,7 @@ function doPost(e) {
     if (!isAllowed_(email)) return json_({ok: false, code: 'not_allowed', email: email});
     if (request.action === 'create' || request.action === 'add') {
       const added = request.action === 'create' ? createDocument_(request.name, email) : addDocument_(request.documentId, email);
-      return json_(Object.assign({ok: true, added: added}, refreshSnapshot_()));
+      return json_(Object.assign({ok: true, added: added}, appendDocument_(added)));
     }
     if (['update', 'insert', 'delete'].includes(request.action)) return json_({ok: true, document: editPlan_(request, email)});
     const cached = getLarge_(SNAPSHOT_KEY);
@@ -148,24 +153,46 @@ function writeTemplate_(id, texts, rowCount) {
 function addDocument_(id, email) {
   if (!/^[\w-]{20,100}$/.test(String(id || ''))) throw fail_('not_document');
   let file;
-  try { file = Drive.Files.get(id, {fields: 'id,name,mimeType,trashed', supportsAllDrives: true}); }
+  try { file = Drive.Files.get(id, {fields: 'id,name,mimeType,trashed,modifiedTime', supportsAllDrives: true}); }
   catch (error) { throw fail_('no_access'); }
   if (!hasPermission_(id, email)) throw fail_('ask_owner');
   if (file.trashed || file.mimeType !== DOCUMENT_TYPE) throw fail_('not_document');
   rememberDocument_(id);
-  return {id: file.id, name: file.name};
+  return {id: file.id, name: file.name, modifiedTime: file.modifiedTime};
 }
 function rememberDocument_(id) {
-  const lock = LockService.getScriptLock();
-  lock.waitLock(25000);
-  try {
-    const ids = setting_('documentIds');
-    if (!ids.includes(id)) PropertiesService.getScriptProperties().setProperty('documentIds', ids.concat(id).join(','));
-  } finally { lock.releaseLock(); }
+  // 不使用更新彙整的鎖，定時更新跑很久時也能立即新增。
+  if (!documentIds_().includes(id)) PropertiesService.getScriptProperties().setProperty('added_' + id, '1');
 }
 
 /* ---------- 讀取 ---------- */
 
+/** 只讀剛加入的這一份並放進現有彙整；全部重讀可能超過一分鐘，會讓網站停在「處理中」。 */
+function appendDocument_(added) {
+  const file = {id: added.id, name: added.name, modifiedTime: added.modifiedTime || new Date().toISOString()}, documents = [], issues = [];
+  collect_(file, documents, issues, () => readDocument_(file.id));
+  const snapshot = getLarge_(SNAPSHOT_KEY);
+  if (!snapshot) {
+    // 文件已經建好，彙整暫時讀不到也不能回報成新增失敗。
+    try { return refreshSnapshot_(); } catch (error) { console.error(error); return {}; }
+  }
+  snapshot.documents = snapshot.documents.filter(doc => doc.id !== file.id).concat(documents).sort(byName_);
+  snapshot.issues = snapshot.issues.filter(issue => issue.id !== file.id).concat(issues);
+  putLarge_(SNAPSHOT_KEY, snapshot);
+  return snapshot;
+}
+function byName_(a, b) { return a.name.localeCompare(b.name, 'zh-Hant'); }
+/** 讀得到規劃表就列入 documents，否則在 issues 留下原因。 */
+function collect_(file, documents, issues, read) {
+  try {
+    const parsed = read();
+    if (parsed.reason) issues.push({id: file.id, name: file.name, reason: parsed.reason});
+    else documents.push(entry_(file, parsed));
+  } catch (error) {
+    console.error(file.name, error);
+    issues.push({id: file.id, name: file.name, reason: '暫時無法讀取文件'});
+  }
+}
 function refreshSnapshot_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) {
@@ -186,30 +213,29 @@ function entry_(file, parsed) {
     columns: parsed.columns, rows: parsed.rows, warnings: parsed.warnings};
 }
 function buildSnapshot_() {
-  const issues = [], documents = [], started = Date.now();
-  listFiles_(issues).forEach(file => {
-    try {
-      const key = 'doc3_' + file.id + '_' + file.modifiedTime;
-      // 雲端硬碟的修改時間會延遲，剛從網站改過的文件一律重讀。
-      let parsed = editedAt_(file.id) ? null : getLarge_(key);
-      if (!parsed) {
-        parsed = readDocument_(file.id);
-        if (!editedAt_(file.id)) putLarge_(key, parsed);
-      }
-      if (parsed.reason) { issues.push({id: file.id, name: file.name, reason: parsed.reason}); return; }
-      documents.push(entry_(file, parsed));
-    } catch (error) {
-      console.error(file.name, error);
-      issues.push({id: file.id, name: file.name, reason: '暫時無法讀取文件'});
+  const issues = [], documents = [], started = Date.now(), before = documentIds_(), files = listFiles_(issues);
+  files.forEach(file => collect_(file, documents, issues, () => {
+    const key = 'doc3_' + file.id + '_' + file.modifiedTime;
+    // 雲端硬碟的修改時間會延遲，剛從網站改過的文件一律重讀。
+    let parsed = editedAt_(file.id) ? null : getLarge_(key);
+    if (!parsed) {
+      parsed = readDocument_(file.id);
+      if (!editedAt_(file.id)) putLarge_(key, parsed);
     }
-  });
+    return parsed;
+  }));
   // 彙整期間又被改過的文件再讀一次，避免用舊內容蓋掉剛存好的修改。
   documents.forEach((doc, index) => {
     if (editedAt_(doc.id) < started) return;
     try { const parsed = readDocument_(doc.id); if (!parsed.reason) documents[index] = entry_({id: doc.id, name: doc.name, modifiedTime: doc.modifiedAt}, parsed); }
     catch (error) { console.error(doc.name, error); }
   });
-  documents.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
+  // 彙整期間才從網站新增的文件不在清單裡，補讀後才不會從畫面上消失。
+  documentIds_().filter(id => !before.includes(id) && !files.some(file => file.id === id)).forEach(id => {
+    try { const file = Drive.Files.get(id, {fields: 'id,name,modifiedTime', supportsAllDrives: true}); collect_(file, documents, issues, () => readDocument_(id)); }
+    catch (error) { console.error(id, error); }
+  });
+  documents.sort(byName_);
   return {generatedAt: new Date().toISOString(), documents: documents, issues: issues};
 }
 
@@ -235,7 +261,7 @@ function listFiles_(issues) {
     (page.files || []).filter(file => CONFIG.nameKeywords.some(word => file.name.includes(word)) && !CONFIG.excludedName.test(file.name)).forEach(add);
     pageToken = page.nextPageToken;
   } while (pageToken);
-  setting_('documentIds').filter(id => !files[id]).forEach(id => {
+  documentIds_().filter(id => !files[id]).forEach(id => {
     try { add(Drive.Files.get(id, {fields: fields, supportsAllDrives: true})); }
     catch (error) { issues.push({id: id, name: '指定的企劃書 ' + id.slice(0, 8) + '…', reason: '沒有讀取權限或文件已移除'}); }
   });

@@ -59,7 +59,7 @@ test('only verified company accounts and listed addresses can read the tables', 
     Utilities: {computeDigest: (_, value) => value, base64EncodeWebSafe: value => value, DigestAlgorithm: {}},
     UrlFetchApp: {fetch: () => ({getResponseCode: () => status, getContentText: () => JSON.stringify({users: [user]})})},
     Session: {getEffectiveUser: () => ({getEmail: () => 'owner@company.example'})},
-    PropertiesService: {getScriptProperties: () => ({getProperty: name => name === 'allowedEmails' ? 'Friend@gmail.com, other@gmail.com' : null})},
+    PropertiesService: {getScriptProperties: () => ({getKeys: () => [], getProperty: name => name === 'allowedEmails' ? 'Friend@gmail.com, other@gmail.com' : null})},
     ContentService: {MimeType: {JSON: 'json'}, createTextOutput: value => ({setMimeType: () => JSON.parse(value)})},
   });
   context.putLarge_('snapshot_v3', {generatedAt: new Date().toISOString(), documents: [{name: '測試'.repeat(20000)}], issues: []});

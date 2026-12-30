@@ -56,7 +56,7 @@ function fakeGoogle(rows, options = {}) {
     Utilities: {computeDigest: (_, value) => value, base64EncodeWebSafe: value => value, DigestAlgorithm: {}, sleep() {}},
     UrlFetchApp: {fetch: () => ({getResponseCode: () => 200, getContentText: () => JSON.stringify({users: [{email: options.email || OWNER, emailVerified: true}]})})},
     Session: {getEffectiveUser: () => ({getEmail: () => OWNER})},
-    PropertiesService: {getScriptProperties: () => ({getProperty: name => properties[name] || null, setProperty: (name, value) => { properties[name] = value; }})},
+    PropertiesService: {getScriptProperties: () => ({getProperty: name => properties[name] || null, getKeys: () => Object.keys(properties), setProperty: (name, value) => { properties[name] = value; }})},
     LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
     ContentService: {MimeType: {}, createTextOutput: value => ({setMimeType: () => JSON.parse(value)})},
     Drive: {Files: {list: () => ({files: options.unlisted ? [] : [{id: ID, name: title, modifiedTime: '2026-12-29T00:00:00Z', mimeType: 'application/vnd.google-apps.document'}]}),
@@ -216,8 +216,35 @@ test('a new document gets a readable empty planning table and is shared with the
   assert.deepEqual([result.issues, result.documents.map(doc => [doc.id, doc.rows])], [[], [[ID, []]]]);
   assert.equal(google.log[0], 'create 新遊戲_企劃書');
   assert.equal(google.log.at(-1), 'share ' + STAFF + ' writer');
-  assert.equal(google.properties.documentIds, ID);
+  assert.deepEqual(plain(google.context.documentIds_()), [ID]);
   assert.equal(google.call({action: 'create', name: '企劃範本'}).code, 'bad_name');
+});
+
+test('creating a document reads only that document and keeps the existing snapshot', () => {
+  const google = fakeGoogle(null, {unlisted: true});
+  const other = {id: 'o'.repeat(30), name: '舊專案_企劃書', modifiedAt: '2026-12-01T00:00:00Z', url: '', columns: [], rows: [], warnings: []};
+  google.context.putLarge_('snapshot_v3', {generatedAt: '2026-12-30T02:42:26.000Z', documents: [other], issues: []});
+  google.context.Drive.Files.list = () => { throw new Error('full refresh'); };
+  const result = google.call({action: 'create', name: '新遊戲'});
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.documents.map(doc => doc.id).sort(), [ID, other.id].sort());
+  assert.equal(result.generatedAt, '2026-12-30T02:42:26.000Z');
+  assert.deepEqual(google.context.getLarge_('snapshot_v3').documents.length, 2);
+});
+
+test('a long scheduled refresh does not block or fail a new document', () => {
+  const google = fakeGoogle(null, {unlisted: true});
+  google.context.LockService.getScriptLock = () => ({tryLock: () => false, waitLock() { throw new Error('lock timeout'); }, releaseLock() {}});
+  const result = google.call({action: 'create', name: '新遊戲'});
+  assert.deepEqual([result.ok, result.added.id, result.documents], [true, ID, undefined]);
+});
+
+test('a document created while a full refresh is running is not dropped', () => {
+  const google = fakeGoogle(null, {unlisted: true}), original = google.context.listFiles_;
+  google.context.putLarge_('snapshot_v3', {generatedAt: '2026-12-30T02:42:26.000Z', documents: [], issues: []});
+  // 清單讀完之後、彙整結束之前新增。
+  google.context.listFiles_ = issues => { const found = original(issues); google.call({action: 'create', name: '新遊戲'}); return found; };
+  assert.deepEqual(plain(google.context.refreshSnapshot_()).documents.map(doc => doc.name), ['新遊戲_企劃書']);
 });
 
 test('colleagues can only add documents they are already able to open', () => {

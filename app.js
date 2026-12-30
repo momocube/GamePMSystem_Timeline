@@ -192,22 +192,27 @@
   function dialog(options) {
     const node = $('dialog');
     node.classList.toggle('dialog-wide', !!options.wide);
-    node.innerHTML = '<form method="dialog"><h2 id="dialogTitle">' + esc(options.title) + '</h2><div class="dialog-body">' + options.body + '</div><p class="form-error" role="alert" hidden></p><div class="dialog-actions">' +
+    node.innerHTML = '<form method="dialog"><h2 id="dialogTitle">' + esc(options.title) + '</h2><div class="dialog-body">' + options.body + '</div><p class="hint form-busy" role="status" hidden></p><p class="form-error" role="alert" hidden></p><div class="dialog-actions">' +
       (options.remove ? '<button type="button" class="btn btn-danger" data-remove>' + esc(options.remove.label) + '</button>' : '') +
       '<button type="button" class="btn" data-close>取消</button><button type="submit" class="btn btn-primary">' + esc(options.submit) + '</button></div></form>';
-    const form = node.querySelector('form'), error = node.querySelector('.form-error'), submit = node.querySelector('[type=submit]');
+    const form = node.querySelector('form'), error = node.querySelector('.form-error'), submit = node.querySelector('[type=submit]'), busy = node.querySelector('.form-busy'), cancel = node.querySelector('[data-close]');
     const perform = async (button, task) => {
       const label = button.textContent;
       error.hidden = true;
       button.disabled = submit.disabled = true;
       button.textContent = '處理中…';
+      if (options.busy) { busy.textContent = options.busy; busy.hidden = false; cancel.textContent = '關閉'; }
       try {
-        if (await task() !== false) node.close();
+        // 取消後又開了別的視窗時，不能把新視窗關掉。
+        if (await task() !== false && form.isConnected) node.close();
       } catch (problem) {
+        if (!form.isConnected || !node.open) toast('沒有完成：' + (problem.display || problem.message || '請稍後再試'));
         error.textContent = problem.display || problem.message || '沒有完成，請稍後再試';
         error.hidden = false;
       }
       button.disabled = submit.disabled = false;
+      busy.hidden = true;
+      cancel.textContent = '取消';
       if (button.isConnected) button.textContent = label;
     };
     form.addEventListener('submit', event => { event.preventDefault(); perform(submit, () => options.run(form)); });

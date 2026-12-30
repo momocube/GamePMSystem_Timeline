@@ -305,19 +305,19 @@
       const draw = ({item, bar}) => {
         const period = shortDate(item.start) + (item.start === item.due ? '' : ' – ' + shortDate(item.due)), label = rowTitle(item) + '，' + period + '，' + (item.status || '未填') + (dueText(item) ? '，' + dueText(item) : '');
         const outside = bar.left + bar.width > 72 ? 'right:' + (100 - bar.left) + '%' : 'left:' + (bar.left + bar.width) + '%';
-        return '<div class="g-row" style="--h:' + hueOf(summary, item.process) + '"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') +
+        return '<div class="g-row"><div class="g-label">' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') +
           '</div><div class="g-track">' + grid + '<span class="g-bar" role="img"' + (can ? ' data-jump="' + esc(rowKey(doc, item)) + '"' : '') + ' aria-label="' + esc(label) + '" title="' + esc(label) + '" data-state="' + item.state +
           '"' + (item.flag === 'overdue' ? ' data-late' : '') + ' style="left:' + bar.left + '%;width:' + bar.width + '%"></span><span class="g-text" style="' + outside + '" aria-hidden="true">' + period + (item.flag === 'overdue' ? ' · ' + dueText(item) : '') + '</span></div></div>';
       };
       const rows = [...new Set(items.map(item => item.process))].map(process => {
         const group = shown.filter(entry => entry.item.process === process);
-        return group.length ? '<div class="g-row g-process" style="--h:' + hueOf(summary, process) + '"><div class="g-label"><b>' + esc(process || '未分類') + '</b></div><div class="g-track">' + grid + '</div></div>' + group.map(draw).join('') : '';
+        return group.length ? '<div class="g-block" style="--h:' + hueOf(summary, process) + '"><div class="g-process"><b>' + esc(process || '未分類') + '</b></div><div class="g-rows">' + group.map(draw).join('') + '</div></div>' : '';
       }).join('');
       return '<section class="g-group"><header><button type="button" class="link" data-open-plan="' + esc(doc.id) + '">' + esc(projectName(doc.name)) + '</button><small>' + summary.done + '/' + summary.total + ' 完成</small></header>' + (rows || '<p class="g-none">這段期間沒有排定日期的事項</p>') +
         (undated.length ? '<details><summary>' + undated.length + ' 項沒有明確日期</summary><ul>' + undated.map(item => '<li>' + (can ? '<button type="button" class="g-name" data-jump="' + esc(rowKey(doc, item)) + '">' + fullTitle(item) + '</button>' : '<div class="g-name">' + fullTitle(item) + '</div>') + '<small>' + esc(item.date || '未填日期') + ' · ' + esc(item.status || '未填') + '</small></li>').join('') + '</ul></details>' : '') + '</section>';
     }).join('');
-    app.setHtml($('ganttChart'), '<div class="legend"><span data-state="done">已完成</span><span data-state="active">進行中</span><span data-state="todo">待處理</span><span data-state="hold">擱置</span><span class="is-late">逾期</span><small>顏色代表流程，點事項可到時程規劃修改</small></div><div class="gantt"><div class="g-row g-head"><div class="g-label">事項</div><div class="g-track">' +
-      range.months.map(iso => '<b style="left:' + position(iso) + '%">' + Number(iso.slice(5, 7)) + ' 月</b>').join('') + weeks.map(iso => '<span style="left:' + position(iso) + '%">' + shortDate(iso) + '</span>').join('') + '</div></div>' + body + '</div>');
+    app.setHtml($('ganttChart'), '<div class="legend"><span data-state="done">已完成</span><span data-state="active">進行中</span><span data-state="todo">待處理</span><span data-state="hold">擱置</span><span class="is-late">逾期</span><small>顏色代表流程，點事項可到時程規劃修改</small></div><div class="gantt"><div class="g-block g-head"><div class="g-process">流程</div><div class="g-row"><div class="g-label">事項</div><div class="g-track">' +
+      range.months.map(iso => '<b style="left:' + position(iso) + '%">' + Number(iso.slice(5, 7)) + ' 月</b>').join('') + weeks.map(iso => '<span style="left:' + position(iso) + '%">' + shortDate(iso) + '</span>').join('') + '</div></div></div>' + body + '</div>');
   }
 
   /* ---------- 企劃書 ---------- */
@@ -491,7 +491,7 @@
   }
   const DRAG_EVENTS = [['pointermove', dragMove], ['pointerup', dragEnd], ['pointercancel', dragEnd], ['keydown', dragEnd]];
   function openAdd() {
-    app.dialog({title: '新增企劃書', submit: '新增', body: '<div class="segments" role="radiogroup" aria-label="新增方式"><label><input type="radio" name="mode" value="create" checked>建立新的</label><label><input type="radio" name="mode" value="add">加入現有的</label></div>' +
+    app.dialog({title: '新增企劃書', submit: '新增', busy: '正在處理企劃書。可以先關閉這個視窗，完成後會通知，不用再按一次。', body: '<div class="segments" role="radiogroup" aria-label="新增方式"><label><input type="radio" name="mode" value="create" checked>建立新的</label><label><input type="radio" name="mode" value="add">加入現有的</label></div>' +
       '<label data-mode="create">專案名稱<input name="title" maxlength="80" placeholder="例如：派對模式"><small>會建立「專案名稱_企劃書」並放好空白的規劃表。文件放在負責企劃書連線的帳號，你會有編輯權限。</small></label>' +
       '<label data-mode="add" hidden>Google 文件連結<input name="url" type="url" placeholder="https://docs.google.com/document/d/…"><small>檔名含「企劃書」的文件會自動列入，其他文件才需要在這裡加入。</small></label>' +
       '<label>所屬專案<select name="target">' + linkOptions('').replace('自動對應', '同名專案，沒有就新增').replace(/<option value="ignore">.*?<\/option>/, '') + '</select></label>',
