@@ -207,7 +207,22 @@ function refreshSnapshot_() {
   } finally { lock.releaseLock(); }
 }
 function editedAt_(id) { return Number(CacheService.getScriptCache().get('edited_' + id)) || 0; }
-function readDocument_(id) { return parseDocument_(Docs.Documents.get(id, {includeTabsContent: true})); }
+/* 只要規劃表用得到的欄位；分頁最多三層。新增會用到的欄位時，這裡也要加。 */
+const CELL_FIELDS = 'content(startIndex,endIndex,paragraph(elements(startIndex,endIndex,textRun(content,textStyle(link)),dropdown,dateElement,person,richLink))),tableCellStyle(rowSpan)';
+const TAB_FIELDS = 'tabProperties(tabId,title),documentTab(dropdownDefinitions,body(content(startIndex,table(tableRows(tableCells(' + CELL_FIELDS + '))))))';
+const DOCUMENT_FIELDS = 'revisionId,tabs(' + TAB_FIELDS + ',childTabs(' + TAB_FIELDS + ',childTabs(' + TAB_FIELDS + ')))';
+/** 直接呼叫 Docs API 讀取文件。內建的 Docs 服務處理大型文件很慢，雷射槍企劃書一次要二十多秒，這樣讀不到一秒。 */
+function fetchDocument_(id) {
+  try {
+    const response = UrlFetchApp.fetch('https://docs.googleapis.com/v1/documents/' + encodeURIComponent(id) + '?includeTabsContent=true&prettyPrint=false&fields=' + encodeURIComponent(DOCUMENT_FIELDS),
+      {headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()}, muteHttpExceptions: true});
+    if (response.getResponseCode() === 200) return JSON.parse(response.getContentText());
+    console.warn('Docs API ' + response.getResponseCode(), id);
+  } catch (error) { console.warn(String(error), id); }
+  // 讀不到時改用原本較慢的方式，權限等錯誤也由它回報。
+  return Docs.Documents.get(id, {includeTabsContent: true});
+}
+function readDocument_(id) { return parseDocument_(fetchDocument_(id)); }
 function entry_(file, parsed) {
   return {id: file.id, name: file.name, modifiedAt: file.modifiedTime, url: 'https://docs.google.com/document/d/' + file.id + '/edit?tab=' + parsed.tabId,
     columns: parsed.columns, rows: parsed.rows, warnings: parsed.warnings};
@@ -415,7 +430,7 @@ function publish_(id) {
 /** 每次都以最新內容計算位置，並要求文件版本相符；有人同時編輯時重讀再試。 */
 function write_(id, plan) {
   for (let attempt = 1; ; attempt++) {
-    const raw = Docs.Documents.get(id, {includeTabsContent: true}), source = findTable_(raw);
+    const raw = fetchDocument_(id), source = findTable_(raw);
     if (source.reason) throw fail_('no_table');
     const requests = plan(source, readTable_(source));
     if (!requests.length) return;
@@ -572,13 +587,13 @@ function verifyEditing() {
   try {
     step('建立測試規劃表', () => {
       writeTemplate_(id, [TEMPLATE, ['軟體', '編輯器', '讀取關卡', '12/1', '已定案', '', '備註'], ['', '輸出', '圖片輸出', '12/2', '', '', ''], ['測試', '試玩', '內部試玩', '12/3', '', '', '']], 4);
-      const source = findTable_(Docs.Documents.get(id, {includeTabsContent: true}));
+      const source = findTable_(fetchDocument_(id));
       Docs.Documents.batchUpdate({requests: [{mergeTableCells: {tableRange: {tableCellLocation: {tableStartLocation: {index: source.startIndex, tabId: source.tabId}, rowIndex: 1, columnIndex: 0}, rowSpan: 2, columnSpan: 1}}}]}, id);
       const list = rows();
       return check(list.length === 3 && list[1].process === '軟體', list);
     });
     step('建立下拉選單', () => {
-      const option = (key, label) => ({optionId: 'dropdownItem.' + key, displayValue: label}), source = findTable_(Docs.Documents.get(id, {includeTabsContent: true}));
+      const option = (key, label) => ({optionId: 'dropdownItem.' + key, displayValue: label}), source = findTable_(fetchDocument_(id));
       const cell = readTable_(source).rows[0].spans[column_(source, 'status')].cell;
       Docs.Documents.batchUpdate({requests: [
         {createDropdownDefinition: {tabId: source.tabId, dropdownDefinition: {dropdownDefinitionId: 'kix.status01', dropdownDefinitionProperties: {title: '狀態', options: [option('todo', '待處理'), option('doing', '進行中'), option('done', '已完成')]}}}},

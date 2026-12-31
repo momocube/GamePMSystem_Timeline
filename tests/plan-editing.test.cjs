@@ -11,9 +11,19 @@ const chip = label => ({dropdown: 'kix.st', option: 'dropdownItem.o' + ['待處�
 const link = title => ({link: title});
 const image = {image: true};
 
+/** 依 fields 參數只留下要求的欄位，和 Docs API 一樣；漏列欄位時測試會失敗。 */
+function maskFields(value, fields) {
+  let at = 0;
+  const parse = () => { const tree = {}; for (;;) { const name = fields.slice(at).match(/^\w+/)[0]; at += name.length; tree[name] = null; if (fields[at] === '(') { at++; tree[name] = parse(); at++; } if (fields[at] !== ',') return tree; at++; } };
+  const pick = (item, tree) => !tree ? item : Array.isArray(item) ? item.map(entry => pick(entry, tree)) : Object.fromEntries(Object.keys(tree).filter(key => item[key] !== undefined).map(key => [key, pick(item[key], tree[key])]));
+  const tree = parse();
+  assert.equal(at, fields.length, 'fields 括號不對稱');
+  return pick(value, tree);
+}
+
 /** 以「一個字元佔一格」模擬 Google 文件的位置規則，寫錯位置或刪到儲存格結尾都會丟出錯誤。 */
 function fakeGoogle(rows, options = {}) {
-  const START = 2, stored = {}, properties = {}, log = [];
+  const START = 2, stored = {}, properties = {}, log = [], reads = [];
   let revision = 1, serial = 0, permissions = [], trashed = false, title = '測試_企劃書', beforeWrite = null;
   const doc = {definitions: plain(DEFINITIONS), rows: null};
   const atoms = value => (Array.isArray(value) ? value : [value]).flatMap(part => typeof part === 'string' ? part.split('').map(ch => ({ch})) : part.url ? part.text.split('').map(ch => ({ch, url: part.url})) : [{...part, id: 'kix.c' + (++serial)}]).concat({ch: '\n'});
@@ -51,10 +61,18 @@ function fakeGoogle(rows, options = {}) {
     insertTableRow: ({tableCellLocation: {rowIndex, tableStartLocation}}) => { assert.equal(tableStartLocation.index, START); doc.rows.slice(0, rowIndex + 1).forEach((row, r) => row.forEach(item => { if (r + item.span - 1 > rowIndex) item.span++; })); doc.rows.splice(rowIndex + 1, 0, doc.rows[0].map(() => cell(''))); },
     deleteTableRow: ({tableCellLocation: {rowIndex}}) => { doc.rows.slice(0, rowIndex).forEach((row, r) => row.forEach(item => { if (r + item.span - 1 >= rowIndex) item.span--; })); doc.rows.splice(rowIndex, 1); },
   };
-  const context = vm.createContext({console: {log() {}, error() {}},
+  const context = vm.createContext({console: {log() {}, warn() {}, error() {}},
     CacheService: {getScriptCache: () => ({get: key => stored[key] || null, put: (key, value) => { stored[key] = value; }, putAll: parts => Object.assign(stored, parts), getAll: keys => Object.fromEntries(keys.filter(k => k in stored).map(k => [k, stored[k]]))})},
     Utilities: {computeDigest: (_, value) => value, base64EncodeWebSafe: value => value, DigestAlgorithm: {}, sleep() {}},
-    UrlFetchApp: {fetch: () => ({getResponseCode: () => 200, getContentText: () => JSON.stringify({users: [{email: options.email || OWNER, emailVerified: true}]})})},
+    ScriptApp: {getOAuthToken: () => 'token'},
+    UrlFetchApp: {fetch: (url, request) => {
+      if (!url.startsWith('https://docs.googleapis.com/v1/documents/' + ID + '?')) return {getResponseCode: () => 200, getContentText: () => JSON.stringify({users: [{email: options.email || OWNER, emailVerified: true}]})};
+      const query = new URL(url).searchParams;
+      assert.equal(query.get('includeTabsContent'), 'true');
+      assert.equal(request.headers.Authorization, 'Bearer token');
+      reads.push('fetch');
+      return {getResponseCode: () => options.fetchCode || 200, getContentText: () => JSON.stringify(maskFields(get(), query.get('fields')))};
+    }},
     Session: {getEffectiveUser: () => ({getEmail: () => OWNER})},
     PropertiesService: {getScriptProperties: () => ({getProperty: name => properties[name] || null, getKeys: () => Object.keys(properties), setProperty: (name, value) => { properties[name] = value; }})},
     LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
@@ -63,7 +81,7 @@ function fakeGoogle(rows, options = {}) {
       get: id => { if (id !== ID) throw new Error('missing'); return {id: ID, name: title, mimeType: 'application/vnd.google-apps.document', modifiedTime: '2026-12-29T00:00:00Z'}; },
       create: resource => { log.push('create ' + resource.name); title = resource.name; return {id: ID, name: title}; }, update: resource => { trashed = resource.trashed; }},
       Permissions: {list: () => ({permissions}), create: resource => { log.push('share ' + resource.emailAddress + ' ' + resource.role); }}},
-    Docs: {Documents: {get, batchUpdate: ({requests, writeControl}) => {
+    Docs: {Documents: {get: () => { reads.push('service'); return get(); }, batchUpdate: ({requests, writeControl}) => {
       if (beforeWrite) { const run = beforeWrite; beforeWrite = null; run(); }
       if (writeControl && writeControl.requiredRevisionId !== 'r' + revision) throw new Error('The required revision ID does not match the latest revision.');
       const backup = structuredClone(doc.rows);
@@ -75,7 +93,7 @@ function fakeGoogle(rows, options = {}) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'master-sync/Code.gs'), 'utf8'), context);
   const call = payload => plain(context.doPost({postData: {contents: JSON.stringify({idToken: 'x'.repeat(200), documentId: ID, ...payload})}}));
   const show = item => item.atoms.map(atom => atom.ch || (atom.dropdown ? '{' + doc.definitions[atom.dropdown].dropdownDefinitionProperties.options.find(o => o.optionId === atom.option).displayValue + '}' : atom.link ? '[' + atom.link + ']' : atom.date ? '<' + atom.date + '>' : '#')).join('').slice(0, -1);
-  return {context, call, log, properties, doc, text: () => doc.rows.map(row => row.map(show)), cell: (r, c) => doc.rows[r][c].atoms, rows: () => call({}).documents[0].rows,
+  return {context, call, log, reads, properties, doc, text: () => doc.rows.map(row => row.map(show)), cell: (r, c) => doc.rows[r][c].atoms, rows: () => call({}).documents[0].rows,
     share: list => { permissions = list; }, meanwhile: run => { beforeWrite = () => { run(doc.rows); revision++; }; }, isTrashed: () => trashed, set: (r, c, value) => { doc.rows[r][c] = cell(value); }};
 }
 const HEAD = ['流程', '名稱', '細項', '關聯部門', '完成\n日期', '確認\n狀態', '狀態', '備註'];
@@ -101,6 +119,16 @@ test('several fields are written in one update and only the changed text is touc
   assert.equal(google.log.length, 1);
   assert.equal(result.document.rows[0].status, '已完成');
   assert.equal(google.rows()[0].date, '12/20-12/25');
+});
+
+test('saving reads the document twice through the fast path and falls back when it is unavailable', () => {
+  for (const [fetchCode, expected] of [[200, ['fetch', 'fetch']], [503, ['fetch', 'service', 'fetch', 'service']]]) {
+    const google = fakeGoogle(sample(), {fetchCode}), row = google.rows()[0];
+    google.reads.length = 0;
+    const result = google.call({action: 'update', row, changes: {detail: '讀取新關卡'}});
+    assert.deepEqual([result.ok, result.document.rows[0].detail], [true, '讀取新關卡']);
+    assert.deepEqual(google.reads, expected);
+  }
 });
 
 test('merged process cells update once and clearing a field leaves an empty cell', () => {
